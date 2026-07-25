@@ -37,30 +37,63 @@ jobs:
           echo "DISPLAY=:99" >> $GITHUB_ENV
           sleep 2
 
+      - name: Cache IntelliJ IDEA
+        id: cache-idea
+        uses: actions/cache@v4
+        with:
+          path: ~/idea
+          key: idea-${{ env.IDEA_TYPE }}-${{ env.IDEA_VERSION }}-v1
+          restore-keys: |
+            idea-${{ env.IDEA_TYPE }}-${{ env.IDEA_VERSION }}-
+
       - name: Download IntelliJ IDEA
+        if: steps.cache-idea.outputs.cache-hit != 'true'
         run: |
           IDEA_URL="https://download.jetbrains.com/idea/idea${IDEA_TYPE}-${IDEA_VERSION}.tar.gz"
-          echo "Downloading IDEA from $IDEA_URL"
+          echo "Downloading IDEA from $IDEA_URL (cache miss)"
           curl -L --retry 3 --retry-delay 5 -o /tmp/idea.tar.gz "$IDEA_URL"
           mkdir -p $HOME/idea
           tar xzf /tmp/idea.tar.gz -C $HOME/idea --strip-components=1
+          rm -f /tmp/idea.tar.gz
+          echo "IDEA downloaded and extracted"
+
+      - name: IDEA info
+        run: |
           echo "IDEA_HOME=$HOME/idea" >> $GITHUB_ENV
           ls $HOME/idea/bin
 
-      - name: Install LivePlugin plugin
+      - name: Cache LivePlugin
+        id: cache-liveplugin
+        uses: actions/cache@v4
+        with:
+          path: /tmp/live-plugin.zip
+          key: liveplugin-${{ env.LIVEPLUGIN_VERSION }}-v1
+
+      - name: Download LivePlugin
+        if: steps.cache-liveplugin.outputs.cache-hit != 'true'
         run: |
-          PLUGIN_DIR="$HOME/.local/share/JetBrains/IntelliJIdeaLATEST_EAP-SNAPSHOT/plugins"
-          mkdir -p "$PLUGIN_DIR"
-          LIVEPLUGIN_URL="https://plugins.jetbrains.com/plugin/download?rel=true&updateId=504647"
-          curl -L --retry 3 --retry-delay 5 -o /tmp/live-plugin.zip "$LIVEPLUGIN_URL" || true
-          if [ -f /tmp/live-plugin.zip ] && [ -s /tmp/live-plugin.zip ]; then
-            unzip -q /tmp/live-plugin.zip -d "$PLUGIN_DIR"
-            echo "LivePlugin installed from marketplace"
-            ls "$PLUGIN_DIR"
+          echo "Downloading LivePlugin v$LIVEPLUGIN_VERSION (cache miss)"
+          LIVEPLUGIN_URL="https://plugins.jetbrains.com/plugin/download?rel=true&pluginId=7286"
+          curl -L --retry 3 --retry-delay 5 -o /tmp/live-plugin.zip "$LIVEPLUGIN_URL"
+          echo "LivePlugin downloaded"
+
+      - name: Install LivePlugin into IDEA
+        run: |
+          PLUGINS_DIR="$HOME/idea/plugins"
+          if [ -d "$PLUGINS_DIR/LivePlugin" ] || ls "$PLUGINS_DIR" | grep -iq live; then
+            echo "LivePlugin already installed in IDEA"
           else
-            echo "Fallback: building from source or using bundled approach"
-            bash scripts/install-live-plugin.sh "$HOME/idea"
+            echo "Installing LivePlugin from cached zip..."
+            unzip -q /tmp/live-plugin.zip -d "$PLUGINS_DIR"
+            echo "LivePlugin installed"
           fi
+          ls "$PLUGINS_DIR" | grep -i live || echo "Warning: live plugin dir name check"
+
+      - name: Cache IDEA sandbox config
+        uses: actions/cache@v4
+        with:
+          path: ~/idea-sandbox/config
+          key: sandbox-config-${{ runner.os }}-${{ env.IDEA_VERSION }}-v1
 
       - name: Configure IDEA sandbox and install plugin
         run: bash scripts/setup-sandbox.sh
