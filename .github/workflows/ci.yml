@@ -1,0 +1,105 @@
+name: Live Plugin CI
+
+on:
+  push:
+    branches: [ main, dev, 'feature/*' ]
+  pull_request:
+    branches: [ main, dev ]
+  workflow_dispatch:
+
+env:
+  IDEA_VERSION: "2024.1.4"
+  IDEA_TYPE: "IC"
+  LIVEPLUGIN_VERSION: "0.9.0"
+  JAVA_VERSION: "17"
+
+jobs:
+  verify-plugin:
+    name: Verify Live Plugin in IDEA Sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Setup Xvfb (virtual display)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libxtst6 libxrender1 libxi6 libfreetype6
+          Xvfb :99 -screen 0 1920x1080x24 &
+          echo "DISPLAY=:99" >> $GITHUB_ENV
+          sleep 2
+
+      - name: Download IntelliJ IDEA
+        run: |
+          IDEA_URL="https://download.jetbrains.com/idea/idea${IDEA_TYPE}-${IDEA_VERSION}.tar.gz"
+          echo "Downloading IDEA from $IDEA_URL"
+          curl -L --retry 3 --retry-delay 5 -o /tmp/idea.tar.gz "$IDEA_URL"
+          mkdir -p $HOME/idea
+          tar xzf /tmp/idea.tar.gz -C $HOME/idea --strip-components=1
+          echo "IDEA_HOME=$HOME/idea" >> $GITHUB_ENV
+          ls $HOME/idea/bin
+
+      - name: Install LivePlugin plugin
+        run: |
+          PLUGIN_DIR="$HOME/.local/share/JetBrains/IntelliJIdeaLATEST_EAP-SNAPSHOT/plugins"
+          mkdir -p "$PLUGIN_DIR"
+          LIVEPLUGIN_URL="https://plugins.jetbrains.com/plugin/download?rel=true&updateId=504647"
+          curl -L --retry 3 --retry-delay 5 -o /tmp/live-plugin.zip "$LIVEPLUGIN_URL" || true
+          if [ -f /tmp/live-plugin.zip ] && [ -s /tmp/live-plugin.zip ]; then
+            unzip -q /tmp/live-plugin.zip -d "$PLUGIN_DIR"
+            echo "LivePlugin installed from marketplace"
+            ls "$PLUGIN_DIR"
+          else
+            echo "Fallback: building from source or using bundled approach"
+            bash scripts/install-live-plugin.sh "$HOME/idea"
+          fi
+
+      - name: Configure IDEA sandbox and install plugin
+        run: bash scripts/setup-sandbox.sh
+        env:
+          IDEA_HOME: ${{ env.IDEA_HOME }}
+          PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
+          SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
+
+      - name: Run plugin load test (headless startup)
+        run: bash scripts/run-headless-test.sh
+        env:
+          IDEA_HOME: ${{ env.IDEA_HOME }}
+          DISPLAY: :99
+          PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
+
+      - name: Run integration test - analyze sample project
+        run: bash scripts/run-integration-test.sh
+        env:
+          IDEA_HOME: ${{ env.IDEA_HOME }}
+          DISPLAY: :99
+          PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
+          SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
+          OUTPUT_DIR: ${{ github.workspace }}/test-results
+
+      - name: Verify analysis results
+        run: bash scripts/verify-results.sh
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/test-results
+
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            test-results/
+            **/idea.log
+            **/sandbox/**/log/
+
+      - name: IDEA process cleanup
+        if: always()
+        run: pkill -f "idea" || true
