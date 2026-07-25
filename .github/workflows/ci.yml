@@ -1,0 +1,125 @@
+name: Live Plugin CI
+
+on:
+  push:
+    branches: [ main, dev, 'feature/*' ]
+  pull_request:
+    branches: [ main, dev ]
+  workflow_dispatch:
+
+env:
+  IDEA_HOME: /opt/idea
+  SANDBOX_DIR: /opt/idea-sandbox
+  DISPLAY: :99
+
+jobs:
+  # 检查沙箱镜像是否存在，不存在则自动构建
+  ensure-image:
+    name: Ensure Sandbox Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image-exists: ${{ steps.check.outputs.exists }}
+    steps:
+      - name: Check if image exists in GHCR
+        id: check
+        run: |
+          IMAGE="ghcr.io/${{ github.repository }}/idea-sandbox:latest"
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "✅ Image already exists: $IMAGE"
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "⚠️  Image not found, will build: $IMAGE"
+          fi
+
+      - name: Checkout
+        if: steps.check.outputs.exists != 'true'
+        uses: actions/checkout@v4
+
+      - name: Build and push image
+        if: steps.check.outputs.exists != 'true'
+        uses: ./.github/actions/build-image
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  verify-plugin:
+    name: Verify Live Plugin in IDEA Sandbox
+    runs-on: ubuntu-latest
+    needs: ensure-image
+    # 直接使用预装 IDEA 的容器镜像，零下载启动
+    container:
+      image: ghcr.io/${{ github.repository }}/idea-sandbox:latest
+      options: --shm-size=2g
+
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Verify sandbox environment
+        run: |
+          echo "=== Sandbox Environment ==="
+          echo "IDEA: ${IDEA_HOME}"
+          ls ${IDEA_HOME}/bin/idea.sh
+          echo "Java:"
+          java -version 2>&1
+          echo "LivePlugin:"
+          ls ${IDEA_HOME}/plugins | grep -i live || echo "LivePlugin not found!"
+          echo "Xvfb:"
+          which Xvfb
+          echo "✅ Sandbox ready"
+
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 -ac &
+          sleep 2
+          echo "Xvfb started on ${DISPLAY}"
+
+      - name: Configure IDEA sandbox and install plugin
+        run: bash scripts/setup-sandbox.sh
+        env:
+          IDEA_HOME: ${{ env.IDEA_HOME }}
+          SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
+          PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
+          SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
+
+      - name: Run plugin load test (headless startup)
+        run: bash scripts/run-headless-test.sh
+        env:
+          IDEA_HOME: ${{ env.IDEA_HOME }}
+          SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
+          DISPLAY: ${{ env.DISPLAY }}
+          PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
+
+      - name: Run integration test - analyze sample project
+        run: bash scripts/run-integration-test.sh
+        env:
+          IDEA_HOME: ${{ env.IDEA_HOME }}
+          SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
+          DISPLAY: ${{ env.DISPLAY }}
+          PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
+          SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
+          OUTPUT_DIR: ${{ github.workspace }}/test-results
+
+      - name: Verify analysis results
+        run: bash scripts/verify-results.sh
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/test-results
+
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            test-results/
+            **/idea.log
+            /opt/idea-sandbox/log/
+
+      - name: IDEA process cleanup
+        if: always()
+        run: pkill -f "idea" || true
