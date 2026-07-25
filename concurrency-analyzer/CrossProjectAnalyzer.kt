@@ -27,8 +27,8 @@ class CrossProjectAnalyzer(
 
             tableMap[tableName.lowercase()] = TableStats(
                 tableName = tableName,
-                readCount = existing?.readCount ?: 0 + if (!isWrite) 1 else 0,
-                writeCount = existing?.writeCount ?: 0 + if (isWrite) 1 else 0,
+                readCount = (existing?.readCount ?: 0) + if (!isWrite) 1 else 0,
+                writeCount = (existing?.writeCount ?: 0) + if (isWrite) 1 else 0,
                 modules = (existing?.modules ?: emptySet()) + dbCall.moduleName,
                 hasOptimisticLock = (existing?.hasOptimisticLock ?: false) ||
                     allOptimisticLocks.any { it.tableName.equals(tableName, ignoreCase = true) },
