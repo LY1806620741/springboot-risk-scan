@@ -8,92 +8,76 @@ on:
   workflow_dispatch:
 
 env:
-  IDEA_VERSION: "2024.1.4"
-  IDEA_TYPE: "IC"
-  LIVEPLUGIN_VERSION: "0.9.0"
-  JAVA_VERSION: "17"
+  IDEA_HOME: /opt/idea
+  SANDBOX_DIR: /opt/idea-sandbox
+  DISPLAY: :99
 
 jobs:
+  # 检查沙箱镜像是否存在，不存在则自动构建
+  ensure-image:
+    name: Ensure Sandbox Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image-exists: ${{ steps.check.outputs.exists }}
+    steps:
+      - name: Check if image exists in GHCR
+        id: check
+        run: |
+          IMAGE="ghcr.io/${{ github.repository }}/idea-sandbox:latest"
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "✅ Image already exists: $IMAGE"
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "⚠️  Image not found, will build: $IMAGE"
+          fi
+
+      - name: Checkout
+        if: steps.check.outputs.exists != 'true'
+        uses: actions/checkout@v4
+
+      - name: Build and push image
+        if: steps.check.outputs.exists != 'true'
+        uses: ./.github/actions/build-image
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
   verify-plugin:
     name: Verify Live Plugin in IDEA Sandbox
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    needs: ensure-image
+    # 直接使用预装 IDEA 的容器镜像，零下载启动
+    container:
+      image: ghcr.io/${{ github.repository }}/idea-sandbox:latest
+      options: --shm-size=2g
+
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
-        with:
-          java-version: ${{ env.JAVA_VERSION }}
-          distribution: 'temurin'
-
-      - name: Setup Xvfb (virtual display)
+      - name: Verify sandbox environment
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb libxtst6 libxrender1 libxi6 libfreetype6
-          Xvfb :99 -screen 0 1920x1080x24 &
-          echo "DISPLAY=:99" >> $GITHUB_ENV
+          echo "=== Sandbox Environment ==="
+          echo "IDEA: ${IDEA_HOME}"
+          ls ${IDEA_HOME}/bin/idea.sh
+          echo "Java:"
+          java -version 2>&1
+          echo "LivePlugin:"
+          ls ${IDEA_HOME}/plugins | grep -i live || echo "LivePlugin not found!"
+          echo "Xvfb:"
+          which Xvfb
+          echo "✅ Sandbox ready"
+
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 -ac &
           sleep 2
-
-      - name: Cache IntelliJ IDEA
-        id: cache-idea
-        uses: actions/cache@v4
-        with:
-          path: ~/idea
-          key: idea-${{ env.IDEA_TYPE }}-${{ env.IDEA_VERSION }}-v1
-          restore-keys: |
-            idea-${{ env.IDEA_TYPE }}-${{ env.IDEA_VERSION }}-
-
-      - name: Download IntelliJ IDEA
-        if: steps.cache-idea.outputs.cache-hit != 'true'
-        run: |
-          IDEA_URL="https://download.jetbrains.com/idea/idea${IDEA_TYPE}-${IDEA_VERSION}.tar.gz"
-          echo "Downloading IDEA from $IDEA_URL (cache miss)"
-          curl -L --retry 3 --retry-delay 5 -o /tmp/idea.tar.gz "$IDEA_URL"
-          mkdir -p $HOME/idea
-          tar xzf /tmp/idea.tar.gz -C $HOME/idea --strip-components=1
-          rm -f /tmp/idea.tar.gz
-          echo "IDEA downloaded and extracted"
-
-      - name: IDEA info
-        run: |
-          echo "IDEA_HOME=$HOME/idea" >> $GITHUB_ENV
-          ls $HOME/idea/bin
-
-      - name: Cache LivePlugin
-        id: cache-liveplugin
-        uses: actions/cache@v4
-        with:
-          path: /tmp/live-plugin.zip
-          key: liveplugin-${{ env.LIVEPLUGIN_VERSION }}-v1
-
-      - name: Download LivePlugin
-        if: steps.cache-liveplugin.outputs.cache-hit != 'true'
-        run: |
-          echo "Downloading LivePlugin v$LIVEPLUGIN_VERSION (cache miss)"
-          LIVEPLUGIN_URL="https://plugins.jetbrains.com/plugin/download?rel=true&pluginId=7286"
-          curl -L --retry 3 --retry-delay 5 -o /tmp/live-plugin.zip "$LIVEPLUGIN_URL"
-          echo "LivePlugin downloaded"
-
-      - name: Install LivePlugin into IDEA
-        run: |
-          PLUGINS_DIR="$HOME/idea/plugins"
-          if [ -d "$PLUGINS_DIR/LivePlugin" ] || ls "$PLUGINS_DIR" | grep -iq live; then
-            echo "LivePlugin already installed in IDEA"
-          else
-            echo "Installing LivePlugin from cached zip..."
-            unzip -q /tmp/live-plugin.zip -d "$PLUGINS_DIR"
-            echo "LivePlugin installed"
-          fi
-          ls "$PLUGINS_DIR" | grep -i live || echo "Warning: live plugin dir name check"
-
-      - name: Cache IDEA sandbox config
-        uses: actions/cache@v4
-        with:
-          path: ~/idea-sandbox/config
-          key: sandbox-config-${{ runner.os }}-${{ env.IDEA_VERSION }}-v1
+          echo "Xvfb started on ${DISPLAY}"
 
       - name: Configure IDEA sandbox and install plugin
         run: bash scripts/setup-sandbox.sh
@@ -106,14 +90,14 @@ jobs:
         run: bash scripts/run-headless-test.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
-          DISPLAY: :99
+          DISPLAY: ${{ env.DISPLAY }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
 
       - name: Run integration test - analyze sample project
         run: bash scripts/run-integration-test.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
-          DISPLAY: :99
+          DISPLAY: ${{ env.DISPLAY }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
           OUTPUT_DIR: ${{ github.workspace }}/test-results
@@ -131,7 +115,7 @@ jobs:
           path: |
             test-results/
             **/idea.log
-            **/sandbox/**/log/
+            /opt/idea-sandbox/log/
 
       - name: IDEA process cleanup
         if: always()
