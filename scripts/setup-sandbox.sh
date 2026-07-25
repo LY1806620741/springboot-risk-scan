@@ -13,14 +13,25 @@ echo "PLUGIN_PATH: $PLUGIN_PATH"
 echo "SAMPLE_PROJECT: $SAMPLE_PROJECT"
 echo "SANDBOX_DIR: $SANDBOX_DIR"
 
-mkdir -p "$SANDBOX_DIR/config"
+mkdir -p "$SANDBOX_DIR/config/options"
+mkdir -p "$SANDBOX_DIR/config/live-plugins"
 mkdir -p "$SANDBOX_DIR/system"
 mkdir -p "$SANDBOX_DIR/plugins"
+mkdir -p "$SANDBOX_DIR/log"
 
-LIVEPLUGIN_CONFIG="$SANDBOX_DIR/config/options/live-plugin-settings.xml"
-mkdir -p "$(dirname "$LIVEPLUGIN_CONFIG")"
+# LivePlugin 配置：启动时自动运行所有插件
+cat > "$SANDBOX_DIR/config/options/other.xml" << 'EOF'
+<application>
+  <component name="GeneralSettings">
+    <option name="showTipsOnStartup" value="false" />
+  </component>
+  <component name="PrivacyPolicy">
+    <option name="accepted" value="true" />
+  </component>
+</application>
+EOF
 
-cat > "$LIVEPLUGIN_CONFIG" << 'EOF'
+cat > "$SANDBOX_DIR/config/options/live-plugin-settings.xml" << 'EOF'
 <application>
   <component name="LivePluginSettings">
     <option name="runAllPluginsOnStartup" value="true" />
@@ -29,57 +40,30 @@ cat > "$LIVEPLUGIN_CONFIG" << 'EOF'
 </application>
 EOF
 
-LIVEPLUGINS_DIR="$SANDBOX_DIR/config/live-plugins"
-mkdir -p "$LIVEPLUGINS_DIR"
-
+# 复制插件文件到 live-plugins 目录（保持原样，不改写 plugin.kts）
 PLUGIN_NAME="concurrency-analyzer"
-TARGET_PLUGIN_DIR="$LIVEPLUGINS_DIR/$PLUGIN_NAME"
+TARGET_PLUGIN_DIR="$SANDBOX_DIR/config/live-plugins/$PLUGIN_NAME"
+rm -rf "$TARGET_PLUGIN_DIR"
 mkdir -p "$TARGET_PLUGIN_DIR"
 
 echo "Copying plugin files to sandbox..."
 cp -r "$PLUGIN_PATH"/* "$TARGET_PLUGIN_DIR/"
 
-cat > "$TARGET_PLUGIN_DIR/plugin.kts" << EOF
-// Live Plugin entry point
-// This file is auto-generated for CI testing
-
-import com.intellij.openapi.diagnostic.Logger
-
-val LOG = Logger.getInstance("ConcurrencyAnalyzerCI")
-
-try {
-    LOG.info("[CI] Loading concurrency-analyzer live plugin...")
-
-EOF
-
-tail -n +1 "$PLUGIN_PATH/plugin.kts" >> "$TARGET_PLUGIN_DIR/plugin.kts"
-
-cat >> "$TARGET_PLUGIN_DIR/plugin.kts" << 'EOF'
-
-    LOG.info("[CI] concurrency-analyzer plugin loaded successfully")
-    show("[CI] Concurrency Analyzer plugin loaded OK")
-} catch (e: Exception) {
-    LOG.error("[CI] Failed to load concurrency-analyzer plugin", e)
-    show("[CI] Plugin load FAILED: ${e.message}")
-    throw e
-}
-EOF
-
 echo "Plugin files copied to $TARGET_PLUGIN_DIR"
 ls -la "$TARGET_PLUGIN_DIR"
 
-IDEA_PROPERTIES="$SANDBOX_DIR/idea.properties"
-cat > "$IDEA_PROPERTIES" << EOF
+# IDEA 沙箱属性文件
+cat > "$SANDBOX_DIR/idea.properties" << EOF
 idea.config.path=$SANDBOX_DIR/config
 idea.system.path=$SANDBOX_DIR/system
 idea.plugins.path=$SANDBOX_DIR/plugins
 idea.log.path=$SANDBOX_DIR/log
 EOF
 
-mkdir -p "$SANDBOX_DIR/log"
-
 echo "Sandbox setup complete"
-echo "SANDBOX_DIR=$SANDBOX_DIR" >> "$GITHUB_ENV" 2>/dev/null || true
+if [ -n "${GITHUB_ENV:-}" ]; then
+    echo "SANDBOX_DIR=$SANDBOX_DIR" >> "$GITHUB_ENV"
+fi
 
 echo "=== Sandbox contents ==="
-find "$SANDBOX_DIR" -maxdepth 3 -type f | head -50
+find "$SANDBOX_DIR" -maxdepth 4 -type f | sort

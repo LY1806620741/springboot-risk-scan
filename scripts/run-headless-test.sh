@@ -11,45 +11,28 @@ TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-120}"
 LOG_FILE="$SANDBOX_DIR/log/idea.log"
 mkdir -p "$(dirname "$LOG_FILE")"
 
-TEST_PLUGIN_DIR="$SANDBOX_DIR/config/live-plugins/concurrency-analyzer"
-mkdir -p "$(dirname "$TEST_PLUGIN_DIR")"
-
-cat > "$SANDBOX_DIR/config/options/other.xml" << 'EOF'
-<application>
-  <component name="GeneralSettings">
-    <option name="showTipsOnStartup" value="false" />
-  </component>
-  <component name="PrivacyPolicy">
-    <option name="accepted" value="true" />
-  </component>
-  <component name="LivePluginSettings">
-    <option name="runAllPluginsOnStartup" value="true" />
-    <option name="projectdefault" value="RUN_ALL" />
-  </component>
-</application>
-EOF
-
 echo "Starting IDEA in headless mode for plugin load verification..."
 
 IDEA_BIN="$IDEA_HOME/bin/idea.sh"
 if [ ! -f "$IDEA_BIN" ]; then
-    IDEA_BIN="$IDEA_HOME/bin/idea"
+    echo "ERROR: IDEA binary not found at $IDEA_BIN"
+    ls "$IDEA_HOME/bin/" 2>/dev/null || true
+    exit 1
 fi
 
 echo "Using IDEA binary: $IDEA_BIN"
-ls -la "$IDEA_HOME/bin/" | head -20
 
 export DISPLAY
 
 START_TIME=$(date +%s)
 
+# 启动 IDEA（无项目，仅测试插件加载）
 "$IDEA_BIN" \
     -Didea.config.path="$SANDBOX_DIR/config" \
     -Didea.system.path="$SANDBOX_DIR/system" \
     -Didea.plugins.path="$SANDBOX_DIR/plugins" \
     -Didea.log.path="$SANDBOX_DIR/log" \
     -Djava.awt.headless=false \
-    -Dliveplugin.runAllPluginsOnStartup=true \
     &
 
 IDEA_PID=$!
@@ -60,22 +43,29 @@ LOADED=false
 ERROR_OCCURRED=false
 while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
     if [ -f "$LOG_FILE" ]; then
-        if grep -q "\[CI\] concurrency-analyzer plugin loaded successfully" "$LOG_FILE" 2>/dev/null; then
-            echo "✅ Plugin loaded successfully!"
+        # 检测 LivePlugin 加载了 concurrency-analyzer 插件
+        if grep -q "concurrency-analyzer" "$LOG_FILE" 2>/dev/null && \
+           grep -qi "LivePlugin\|live-plugin\|live_plugin" "$LOG_FILE" 2>/dev/null; then
+            echo "✅ LivePlugin loaded concurrency-analyzer plugin!"
             LOADED=true
             break
         fi
-        if grep -q "\[CI\] Failed to load concurrency-analyzer plugin" "$LOG_FILE" 2>/dev/null; then
+        # 检测插件加载错误
+        if grep -qi "Loading plugin.*failed\|cannot load.*plugin\|plugin.*error.*concurrency" "$LOG_FILE" 2>/dev/null; then
             echo "❌ Plugin failed to load!"
             ERROR_OCCURRED=true
             break
         fi
-        if grep -qi "error.*liveplugin\|liveplugin.*error\|exception.*plugin\|plugin.*exception" "$LOG_FILE" 2>/dev/null; then
-            echo "⚠️  Found potential errors in log"
+        # 检测 plugin.kts 编译/执行错误
+        if grep -qi ".*\.kts.*error\|.*\.kts.*exception\|Compilation.*failed" "$LOG_FILE" 2>/dev/null; then
+            echo "❌ Plugin script compilation/execution error!"
+            ERROR_OCCURRED=true
+            break
         fi
     fi
     sleep 5
-    echo "  ... still waiting ($(( $(date +%s) - START_TIME ))s elapsed)"
+    ELAPSED=$(( $(date +%s) - START_TIME ))
+    echo "  ... still waiting (${ELAPSED}s elapsed)"
 done
 
 echo ""

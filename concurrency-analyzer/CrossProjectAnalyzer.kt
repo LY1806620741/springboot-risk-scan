@@ -64,7 +64,7 @@ class CrossProjectAnalyzer(
                     it.operation in listOf("INSERT", "UPDATE", "DELETE", "UPDATE/INSERT/DELETE")
                 }
 
-                val locations = writeCases.map { "${it.moduleName}: ${it.className}.${it.methodName}" }
+                val locations = writeCalls.map { "${it.moduleName}: ${it.className}.${it.methodName}" }
                     .distinct()
                     .joinToString("\n  - ")
 

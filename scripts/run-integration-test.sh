@@ -18,7 +18,11 @@ echo "SAMPLE_PROJECT: $SAMPLE_PROJECT"
 echo "OUTPUT_DIR: $OUTPUT_DIR"
 
 TEST_PLUGIN_DIR="$SANDBOX_DIR/config/live-plugins/ci-test-runner"
+rm -rf "$TEST_PLUGIN_DIR"
 mkdir -p "$TEST_PLUGIN_DIR"
+
+# 复制 concurrency-analyzer 的所有 .kt 文件，使测试脚本能引用分析器类
+cp "$PLUGIN_PATH"/*.kt "$TEST_PLUGIN_DIR/"
 
 cat > "$TEST_PLUGIN_DIR/plugin.kts" << 'TEST_PLUGIN_EOF'
 import com.intellij.openapi.actionSystem.ActionManager

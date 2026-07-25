@@ -78,7 +78,12 @@ check_json_field() {
         return 1
     fi
     
-    local value=$(grep "\"$field\"" "$OUTPUT_DIR/analysis-summary.json" | head -1 | sed 's/.*: *//' | sed 's/,.*//' | tr -d ' ')
+    local value=$(python3 -c "
+import json, sys
+with open('$OUTPUT_DIR/analysis-summary.json') as f:
+    data = json.load(f)
+print(data.get('$field', 0))
+" 2>/dev/null || grep "\"$field\"" "$OUTPUT_DIR/analysis-summary.json" | head -1 | sed 's/.*: *//' | sed 's/[^0-9].*//' | tr -d ' ')
     
     if [ -z "$value" ]; then
         echo "❌ $description - field $field not found"

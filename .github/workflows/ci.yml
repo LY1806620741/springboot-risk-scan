@@ -83,6 +83,7 @@ jobs:
         run: bash scripts/setup-sandbox.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
+          SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
 
@@ -90,6 +91,7 @@ jobs:
         run: bash scripts/run-headless-test.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
+          SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
           DISPLAY: ${{ env.DISPLAY }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
 
@@ -97,6 +99,7 @@ jobs:
         run: bash scripts/run-integration-test.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
+          SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
           DISPLAY: ${{ env.DISPLAY }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
