@@ -38,10 +38,11 @@ RUN mkdir -p ${IDEA_HOME} \
     && tar xzf /tmp/idea.tar.gz -C ${IDEA_HOME} --strip-components=1 \
     && rm -f /tmp/idea.tar.gz
 
-# 安装 LivePlugin（从 JetBrains Marketplace，先通过 API 获取最新版本再下载）
-RUN LIVEPLUGIN_UPDATE_ID=$(curl -s "https://plugins.jetbrains.com/api/plugins/7282/updates?size=1" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d[0]['id'] if isinstance(d,list) and d else '')") \
-    && echo "LivePlugin updateId: $LIVEPLUGIN_UPDATE_ID" \
-    && curl -L --retry 3 --retry-delay 5 -o /tmp/live-plugin.zip "https://plugins.jetbrains.com/plugin/download?rel=true&updateId=${LIVEPLUGIN_UPDATE_ID}" \
+# 安装 LivePlugin（从 JetBrains Marketplace）
+# 固定 updateId，对应 LivePlugin 0.11.0（避免构建时 API 调用依赖 python3）
+ARG LIVEPLUGIN_UPDATE_ID=1110278
+RUN curl -L --retry 3 --retry-delay 5 -o /tmp/live-plugin.zip \
+        "https://plugins.jetbrains.com/plugin/download?rel=true&updateId=${LIVEPLUGIN_UPDATE_ID}" \
     && unzip -q /tmp/live-plugin.zip -d ${IDEA_HOME}/plugins \
     && rm -f /tmp/live-plugin.zip
 
