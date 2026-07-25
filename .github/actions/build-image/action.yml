@@ -30,8 +30,8 @@ runs:
         file: ./Dockerfile
         push: true
         tags: |
-          ghcr.io/${{ github.repository }}/idea-sandbox:latest
-          ghcr.io/${{ github.repository }}/idea-sandbox:idea-${{ inputs.idea-version }}
+          ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
+          ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:idea-${{ inputs.idea-version }}
         build-args: |
           IDEA_VERSION=${{ inputs.idea-version }}
         cache-from: type=gha
@@ -40,4 +40,4 @@ runs:
     - name: Image info
       shell: bash
       run: |
-        echo "✅ Image built and pushed to ghcr.io/${{ github.repository }}/idea-sandbox:latest"
+        echo "✅ Image built and pushed to ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest"

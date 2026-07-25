@@ -11,6 +11,7 @@ env:
   IDEA_HOME: /opt/idea
   SANDBOX_DIR: /opt/idea-sandbox
   DISPLAY: :99
+  GHCR_IMAGE: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
 
 jobs:
   # 检查沙箱镜像是否存在，不存在则自动构建
@@ -26,7 +27,7 @@ jobs:
       - name: Check if image exists in GHCR
         id: check
         run: |
-          IMAGE="ghcr.io/${{ github.repository }}/idea-sandbox:latest"
+          IMAGE="${{ env.GHCR_IMAGE }}"
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
             echo "exists=true" >> $GITHUB_OUTPUT
             echo "✅ Image already exists: $IMAGE"
@@ -51,7 +52,7 @@ jobs:
     needs: ensure-image
     # 直接使用预装 IDEA 的容器镜像，零下载启动
     container:
-      image: ghcr.io/${{ github.repository }}/idea-sandbox:latest
+      image: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
       options: --shm-size=2g
 
     timeout-minutes: 30
