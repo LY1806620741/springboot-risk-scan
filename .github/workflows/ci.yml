@@ -57,9 +57,15 @@ jobs:
     name: Verify Live Plugin in IDEA Sandbox
     runs-on: ubuntu-latest
     needs: ensure-image
+    permissions:
+      contents: read
+      packages: read
     # 直接使用预装 IDEA 的容器镜像，零下载启动
     container:
       image: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       options: --shm-size=2g
 
     timeout-minutes: 30
