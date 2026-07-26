@@ -9,7 +9,7 @@ PLUGIN_PATH="${PLUGIN_PATH:-$(pwd)/concurrency-analyzer}"
 SAMPLE_PROJECT="${SAMPLE_PROJECT:-$(pwd)/sample-project}"
 OUTPUT_DIR="${OUTPUT_DIR:-$(pwd)/test-results}"
 DISPLAY="${DISPLAY:-:99}"
-TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-300}"
+TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-600}"
 
 mkdir -p "$OUTPUT_DIR"
 

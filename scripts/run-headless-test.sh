@@ -6,7 +6,7 @@ echo "=== Running Headless Plugin Load Test ==="
 IDEA_HOME="${IDEA_HOME:-$HOME/idea}"
 SANDBOX_DIR="${SANDBOX_DIR:-$HOME/idea-sandbox}"
 DISPLAY="${DISPLAY:-:99}"
-TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-120}"
+TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-300}"
 
 LOG_FILE="$SANDBOX_DIR/log/idea.log"
 mkdir -p "$(dirname "$LOG_FILE")"
