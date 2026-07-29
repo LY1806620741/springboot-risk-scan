@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        Multi-module SpringBoot sample project that the risk scanner analyzes.
+        Demonstrates a realistic layout where each service is its own Maven module
+        and shares common DTOs / contracts via sample-common.
+
+        Modules:
+          - sample-common : shared DTOs, error codes, contracts (jar)
+          - order-service : order domain, also touches the users table (Spring Boot app)
+          - user-service  : user domain, owns the users table (Spring Boot app)
+
+        The cross-project analyzer flags `users` as written by both order-service and
+        user-service, which is exactly the kind of consistency risk the tool is built to catch.
+    -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>2.7.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>sample-project-parent</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <name>sample-project-parent</name>
+    <description>Multi-module SpringBoot sample analyzed by the risk scanner</description>
+
+    <modules>
+        <module>sample-common</module>
+        <module>order-service</module>
+        <module>user-service</module>
+    </modules>
+
+    <properties>
+        <java.version>11</java.version>
+        <mybatis.starter.version>2.2.2</mybatis.starter.version>
+        <redisson.starter.version>3.17.0</redisson.starter.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Internal modules -->
+            <dependency>
+                <groupId>com.example</groupId>
+                <artifactId>sample-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <!-- Shared external versions -->
+            <dependency>
+                <groupId>org.mybatis.spring.boot</groupId>
+                <artifactId>mybatis-spring-boot-starter</artifactId>
+                <version>${mybatis.starter.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.redisson</groupId>
+                <artifactId>redisson-spring-boot-starter</artifactId>
+                <version>${redisson.starter.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>

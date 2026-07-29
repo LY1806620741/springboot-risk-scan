@@ -42,6 +42,48 @@ class DistributedLockDetector(
 
         locks.addAll(detectRedissonLocks(method, psiClass, body))
         locks.addAll(detectRedisTemplateLocks(method, psiClass, body))
+        locks.addAll(detectCasLocks(method, psiClass, body))
+
+        return locks
+    }
+
+    /**
+     * Detect JVM-level CAS coordination: AtomicReference.compareAndSet /
+     * getAndSet, AtomicLong/AtomicInteger, and VarHandle. These are flagged
+     * because they only serialize threads within a single JVM and do NOT
+     * protect against concurrent writes from other processes / pods.
+     */
+    private fun detectCasLocks(method: PsiMethod, psiClass: PsiClass, body: PsiCodeBlock): List<DistributedLock> {
+        val locks = mutableListOf<DistributedLock>()
+        val casMethodNames = setOf("compareAndSet", "getAndSet", "getAndAdd", "getAndIncrement", "getAndDecrement")
+        val casTypeFragments = listOf("AtomicReference", "AtomicLong", "AtomicInteger", "AtomicBoolean", "VarHandle", "LongAdder")
+
+        val methodCalls = PsiTreeUtil.findChildrenOfType(body, PsiMethodCallExpression::class.java)
+
+        methodCalls.forEach { call ->
+            val name = call.methodExpression.referenceName ?: return@forEach
+            if (name !in casMethodNames) return@forEach
+
+            val qualifier = call.methodExpression.qualifierExpression
+            val typeText = qualifier?.type?.canonicalText ?: return@forEach
+            if (casTypeFragments.none { typeText.contains(it) }) return@forEach
+
+            val key = extractFirstArgument(call) ?: qualifier.text
+            locks.add(
+                DistributedLock(
+                    lockType = "CAS",
+                    operation = "CAS",
+                    lockKey = key,
+                    methodName = method.name,
+                    className = psiClass.qualifiedName ?: psiClass.name ?: "",
+                    moduleName = moduleName,
+                    hasTryLock = true,
+                    hasTimeout = false,
+                    inFinally = isInFinallyBlock(call),
+                    hasUnlock = false
+                )
+            )
+        }
 
         return locks
     }

@@ -85,8 +85,28 @@ class ConcurrencyAnalyzer(
         val crossProjectRisks = crossProjectAnalyzer.analyzeCrossProjectRisks()
         allRisks.addAll(crossProjectRisks)
 
-        indicator.text = "Building table statistics..."
+        indicator.text = "Collecting write points..."
+        indicator.fraction = 0.85
+
+        val writePoints = WritePointCollector(
+            project, allDistributedLocks, allEntryPoints, allCallChains
+        ).collect()
+
+        indicator.text = "Detecting branch conflicts..."
         indicator.fraction = 0.9
+
+        val conflictResult = WriteConflictDetector(
+            writePoints, allDistributedLocks, allOptimisticLocks
+        ).detect()
+        allRisks.addAll(conflictResult.risks)
+
+        indicator.text = "Building data flows..."
+        indicator.fraction = 0.93
+
+        val dataFlows = DataFlowBuilder(allEntryPoints, allCallChains, writePoints).build()
+
+        indicator.text = "Building table statistics..."
+        indicator.fraction = 0.97
 
         val tableStats = crossProjectAnalyzer.buildTableStats()
 
@@ -101,7 +121,10 @@ class ConcurrencyAnalyzer(
             optimisticLocks = allOptimisticLocks,
             risks = allRisks,
             tableStats = tableStats,
-            callChains = allCallChains
+            callChains = allCallChains,
+            writePoints = writePoints,
+            conflictPoints = conflictResult.conflictPoints,
+            dataFlows = dataFlows
         )
     }
 

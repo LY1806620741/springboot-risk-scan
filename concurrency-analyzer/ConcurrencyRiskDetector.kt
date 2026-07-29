@@ -22,6 +22,7 @@ class ConcurrencyRiskDetector(
         risks.addAll(analyzeRaceConditions())
         risks.addAll(analyzeTransactionRisks())
         risks.addAll(analyzeLockLeaks())
+        risks.addAll(analyzeCasLockScope())
         risks.addAll(analyzeLockOrder())
         risks.addAll(analyzeNativeRedisLocks())
         risks.addAll(analyzeMissingOptimisticLocks())
@@ -202,7 +203,12 @@ class ConcurrencyRiskDetector(
     private fun analyzeLockLeaks(): List<ConcurrencyRisk> {
         val risks = mutableListOf<ConcurrencyRisk>()
 
-        val lockOperations = distributedLocks.filter { it.operation in listOf("LOCK", "TRY_LOCK") }
+        // CAS is atomic and does NOT follow the lock/unlock pattern - it never
+        // leaks in the "forgot to unlock" sense, so skip it here (it gets its
+        // own scope risk in analyzeCasLockScope).
+        val lockOperations = distributedLocks.filter {
+            it.operation in listOf("LOCK", "TRY_LOCK", "ACQUIRE", "SET_IF_ABSENT") && !it.isCas
+        }
 
         lockOperations.forEach { lock ->
             if (!lock.inFinally && !lock.hasUnlock) {
@@ -222,6 +228,38 @@ class ConcurrencyRiskDetector(
                     )
                 )
             }
+        }
+
+        return risks
+    }
+
+    /**
+     * CAS (AtomicReference.compareAndSet etc.) only serializes threads within a
+     * single JVM - it does NOT protect against concurrent writes from other
+     * processes / pods. Flag any CAS used for what looks like cross-thread /
+     * shared-state coordination.
+     */
+    private fun analyzeCasLockScope(): List<ConcurrencyRisk> {
+        val risks = mutableListOf<ConcurrencyRisk>()
+
+        distributedLocks.filter { it.isCas }.forEach { lock ->
+            risks.add(
+                ConcurrencyRisk(
+                    title = "CAS lock used for what looks like cross-thread / shared state coordination",
+                    level = RiskLevel.MEDIUM,
+                    category = RiskCategory.CAS_LOCK,
+                    description = "Method '${lock.methodName}' uses a CAS operation (${lock.operation}) as a " +
+                        "coordination primitive. CAS only serializes threads within a single JVM - it does NOT " +
+                        "protect against concurrent writes from other processes / pods.",
+                    suggestion = "If this guard protects a DB write or other cross-process resource, replace the " +
+                        "CAS with a distributed lock (Redisson) or an optimistic lock (DB @Version). Keep CAS only " +
+                        "for pure in-memory state within one JVM.",
+                    location = "${lock.className}.${lock.methodName}",
+                    moduleName = moduleName,
+                    className = lock.className,
+                    methodName = lock.methodName
+                )
+            )
         }
 
         return risks
