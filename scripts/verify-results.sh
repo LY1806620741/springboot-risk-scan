@@ -11,11 +11,11 @@ check_file_exists() {
     local file="$1"
     local description="$2"
     if [ -f "$OUTPUT_DIR/$file" ]; then
-        echo "✅ $description"
+        echo "PASSED: $description"
         PASSED=$((PASSED + 1))
         return 0
     else
-        echo "❌ $description - file not found: $file"
+        echo "FAILED: $description - file not found: $file"
         FAILED=$((FAILED + 1))
         return 1
     fi
@@ -26,20 +26,20 @@ check_min_count() {
     local min_count="$2"
     local description="$3"
     local count=0
-    
+
     if [ ! -f "$OUTPUT_DIR/$file" ]; then
-        echo "❌ $description - file not found"
+        echo "FAILED: $description - file not found"
         FAILED=$((FAILED + 1))
         return 1
     fi
-    
+
     count=$(wc -l < "$OUTPUT_DIR/$file" 2>/dev/null || echo "0")
     if [ "$count" -ge "$min_count" ]; then
-        echo "✅ $description (found $count lines, expected >= $min_count)"
+        echo "PASSED: $description (found $count lines, expected >= $min_count)"
         PASSED=$((PASSED + 1))
         return 0
     else
-        echo "❌ $description - found $count lines, expected >= $min_count"
+        echo "FAILED: $description - found $count lines, expected >= $min_count"
         FAILED=$((FAILED + 1))
         return 1
     fi
@@ -49,54 +49,56 @@ check_content_contains() {
     local file="$1"
     local pattern="$2"
     local description="$3"
-    
+
     if [ ! -f "$OUTPUT_DIR/$file" ]; then
-        echo "❌ $description - file not found"
+        echo "FAILED: $description - file not found"
         FAILED=$((FAILED + 1))
         return 1
     fi
-    
+
     if grep -q "$pattern" "$OUTPUT_DIR/$file" 2>/dev/null; then
-        echo "✅ $description"
+        echo "PASSED: $description"
         PASSED=$((PASSED + 1))
         return 0
     else
-        echo "❌ $description - pattern '$pattern' not found"
+        echo "FAILED: $description - pattern '$pattern' not found"
         FAILED=$((FAILED + 1))
         return 1
     fi
 }
 
+# Extract a JSON integer field without python3
+# Handles: "field": 123,  or  "field": 123
 check_json_field() {
     local field="$1"
     local min_value="$2"
     local description="$3"
-    
-    if [ ! -f "$OUTPUT_DIR/analysis-summary.json" ]; then
-        echo "❌ $description - summary file not found"
+    local summary_file="$OUTPUT_DIR/analysis-summary.json"
+
+    if [ ! -f "$summary_file" ]; then
+        echo "FAILED: $description - summary file not found"
         FAILED=$((FAILED + 1))
         return 1
     fi
-    
-    local value=$(python3 -c "
-import json, sys
-with open('$OUTPUT_DIR/analysis-summary.json') as f:
-    data = json.load(f)
-print(data.get('$field', 0))
-" 2>/dev/null || grep "\"$field\"" "$OUTPUT_DIR/analysis-summary.json" | head -1 | sed 's/.*: *//' | sed 's/[^0-9].*//' | tr -d ' ')
-    
+
+    # Extract the numeric value using grep + sed (no python3 dependency)
+    local value
+    value=$(grep "\"$field\"" "$summary_file" 2>/dev/null | head -1 | sed 's/.*: *//' | sed 's/[^0-9].*//' | tr -d ' ')
+
     if [ -z "$value" ]; then
-        echo "❌ $description - field $field not found"
+        echo "FAILED: $description - field '$field' not found in JSON"
+        echo "  Summary file content:"
+        cat "$summary_file"
         FAILED=$((FAILED + 1))
         return 1
     fi
-    
-    if [ "$value" -ge "$min_value" ]; then
-        echo "✅ $description (value=$value, expected >= $min_value)"
+
+    if [ "$value" -ge "$min_value" ] 2>/dev/null; then
+        echo "PASSED: $description (value=$value, expected >= $min_value)"
         PASSED=$((PASSED + 1))
         return 0
     else
-        echo "❌ $description - value=$value, expected >= $min_value"
+        echo "FAILED: $description - value=$value, expected >= $min_value"
         FAILED=$((FAILED + 1))
         return 1
     fi
@@ -144,13 +146,13 @@ if [ "$FAILED" -gt 0 ]; then
     echo ""
     echo "=== Full risks list:"
     cat "$OUTPUT_DIR/risks-list.txt" 2>/dev/null || echo "No risks file"
-    
+
     echo ""
     echo "=== Full entry points:"
     cat "$OUTPUT_DIR/entry-points.txt" 2>/dev/null || echo "No entry points file"
-    
+
     exit 1
 else
-    echo "✅ All verification checks passed!"
+    echo "All verification checks passed!"
     exit 0
 fi

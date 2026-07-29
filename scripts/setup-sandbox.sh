@@ -13,13 +13,16 @@ echo "PLUGIN_PATH: $PLUGIN_PATH"
 echo "SAMPLE_PROJECT: $SAMPLE_PROJECT"
 echo "SANDBOX_DIR: $SANDBOX_DIR"
 
+# Create sandbox directories
 mkdir -p "$SANDBOX_DIR/config/options"
 mkdir -p "$SANDBOX_DIR/config/live-plugins"
 mkdir -p "$SANDBOX_DIR/system"
 mkdir -p "$SANDBOX_DIR/plugins"
 mkdir -p "$SANDBOX_DIR/log"
 
-# LivePlugin 配置：启动时自动运行所有插件
+# ============================================================
+# IDEA Settings: suppress startup dialogs, accept privacy policy
+# ============================================================
 cat > "$SANDBOX_DIR/config/options/other.xml" << 'EOF'
 <application>
   <component name="GeneralSettings">
@@ -31,6 +34,9 @@ cat > "$SANDBOX_DIR/config/options/other.xml" << 'EOF'
 </application>
 EOF
 
+# ============================================================
+# LivePlugin Settings: auto-run plugins on startup
+# ============================================================
 cat > "$SANDBOX_DIR/config/options/live-plugin-settings.xml" << 'EOF'
 <application>
   <component name="LivePluginSettings">
@@ -40,24 +46,46 @@ cat > "$SANDBOX_DIR/config/options/live-plugin-settings.xml" << 'EOF'
 </application>
 EOF
 
-# 复制插件文件到 live-plugins 目录（保持原样，不改写 plugin.kts）
+# ============================================================
+# Deploy concurrency-analyzer plugin to sandbox
+# ============================================================
 PLUGIN_NAME="concurrency-analyzer"
 TARGET_PLUGIN_DIR="$SANDBOX_DIR/config/live-plugins/$PLUGIN_NAME"
 rm -rf "$TARGET_PLUGIN_DIR"
 mkdir -p "$TARGET_PLUGIN_DIR"
 
 echo "Copying plugin files to sandbox..."
-cp -r "$PLUGIN_PATH"/* "$TARGET_PLUGIN_DIR/"
+if [ -d "$PLUGIN_PATH" ]; then
+    cp -r "$PLUGIN_PATH"/* "$TARGET_PLUGIN_DIR/"
+    echo "Plugin files copied to $TARGET_PLUGIN_DIR"
+    ls -la "$TARGET_PLUGIN_DIR"
+else
+    echo "ERROR: Plugin path not found: $PLUGIN_PATH"
+    exit 1
+fi
 
-echo "Plugin files copied to $TARGET_PLUGIN_DIR"
-ls -la "$TARGET_PLUGIN_DIR"
-
-# IDEA 沙箱属性文件
-cat > "$SANDBOX_DIR/idea.properties" << EOF
+# ============================================================
+# Create IDEA properties file for sandbox isolation
+# ============================================================
+cat > "$SANDBOX_DIR/config/idea.properties" << EOF
 idea.config.path=$SANDBOX_DIR/config
 idea.system.path=$SANDBOX_DIR/system
 idea.plugins.path=$SANDBOX_DIR/plugins
 idea.log.path=$SANDBOX_DIR/log
+EOF
+
+# ============================================================
+# Disable non-essential plugins to speed up startup
+# ============================================================
+mkdir -p "$SANDBOX_DIR/config"
+cat > "$SANDBOX_DIR/config/disabled_plugins.txt" << 'EOF'
+# Disable plugins that are not needed for CI testing to speed up startup
+org.jetbrains.plugins.github
+org.jetbrains.plugins.gitlab
+com.intellij.tasks
+org.jetbrains.idea.maven
+org.jetbrains.plugins.gradle
+org.jetbrains.kotlin
 EOF
 
 echo "Sandbox setup complete"
@@ -65,5 +93,6 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     echo "SANDBOX_DIR=$SANDBOX_DIR" >> "$GITHUB_ENV"
 fi
 
-echo "=== Sandbox contents ==="
-find "$SANDBOX_DIR" -maxdepth 4 -type f | sort
+echo ""
+echo "=== Sandbox structure ==="
+find "$SANDBOX_DIR" -maxdepth 4 -type f | sort | head -30
