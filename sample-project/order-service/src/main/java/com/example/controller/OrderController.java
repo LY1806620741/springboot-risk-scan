@@ -1,7 +1,9 @@
 package com.example.controller;
 
-import com.example.service.UserOrderService;
+import com.example.common.api.ApiResult;
+import com.example.common.constant.ErrorCode;
 import com.example.service.OrderService;
+import com.example.service.UserOrderService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,17 +20,29 @@ public class OrderController {
     private OrderService orderService;
 
     @PostMapping("/place")
-    public Map<String, Object> placeOrder(@RequestBody Map<String, Object> order) {
-        return userOrderService.placeOrderWithUserUpdate(order);
+    public ApiResult placeOrder(@RequestBody Map<String, Object> order) {
+        try {
+            return ApiResult.success().put("order", userOrderService.placeOrderWithUserUpdate(order));
+        } catch (RuntimeException e) {
+            return ApiResult.fail(ErrorCode.INTERNAL_ERROR, e.getMessage());
+        }
     }
 
     @PostMapping("/{id}/cancel")
-    public Map<String, Object> cancelOrder(@PathVariable Long id) {
-        return userOrderService.cancelOrder(id);
+    public ApiResult cancelOrder(@PathVariable Long id) {
+        try {
+            return ApiResult.success().put("order", userOrderService.cancelOrder(id));
+        } catch (RuntimeException e) {
+            return ApiResult.fail(ErrorCode.NOT_FOUND, e.getMessage());
+        }
     }
 
     @GetMapping("/{id}")
-    public Map<String, Object> getOrder(@PathVariable Long id) {
-        return orderService.getOrder(id);
+    public ApiResult getOrder(@PathVariable Long id) {
+        Map<String, Object> order = orderService.getOrder(id);
+        if (order == null) {
+            return ApiResult.fail(ErrorCode.NOT_FOUND, "Order not found");
+        }
+        return ApiResult.success().put("order", order);
     }
 }

@@ -34,13 +34,23 @@ class CrossProjectAnalyzer(
                     allOptimisticLocks.any { it.tableName.equals(tableName, ignoreCase = true) },
                 hasDistributedLock = (existing?.hasDistributedLock ?: false) ||
                     allDistributedLocks.any { lock ->
-                        lock.lockKey?.contains(tableName, ignoreCase = true) == true
+                        lock.isDistributed && lockKeyMentionsTable(lock.lockKey, tableName)
                     },
                 writeModules = (existing?.writeModules ?: emptySet()) + if (isWrite) dbCall.moduleName else emptySet()
             )
         }
 
         return tableMap.values.toList().sortedByDescending { it.writeCount }
+    }
+
+    /** True if the lock key mentions the table (or its singular form). */
+    private fun lockKeyMentionsTable(lockKey: String?, tableName: String): Boolean {
+        if (lockKey == null || tableName.isEmpty()) return false
+        val k = lockKey.lowercase()
+        val t = tableName.lowercase()
+        if (k.contains(t)) return true
+        val singular = if (t.endsWith("s")) t.substring(0, t.length - 1) else t
+        return singular.length >= 2 && k.contains(singular)
     }
 
     private fun analyzeCrossProjectTableWrites(): List<ConcurrencyRisk> {
@@ -200,9 +210,10 @@ class CrossProjectAnalyzer(
 
     private fun hasDistributedLockForTable(dbCall: DbCall, tableName: String): Boolean {
         return allDistributedLocks.any { lock ->
+            lock.isDistributed &&
             lock.moduleName == dbCall.moduleName &&
             lock.className == dbCall.className &&
-            (lock.lockKey?.contains(tableName, ignoreCase = true) == true ||
+            (lockKeyMentionsTable(lock.lockKey, tableName) ||
              lock.methodName == dbCall.methodName)
         }
     }

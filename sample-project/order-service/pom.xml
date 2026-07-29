@@ -5,23 +5,23 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>2.7.0</version>
-        <relativePath/>
+        <groupId>com.example</groupId>
+        <artifactId>sample-project-parent</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <groupId>com.example</groupId>
     <artifactId>order-service</artifactId>
-    <version>1.0.0</version>
     <name>order-service</name>
-    <description>Sample order service for concurrency analysis</description>
-
-    <properties>
-        <java.version>11</java.version>
-    </properties>
+    <description>Sample order service for concurrency analysis (also writes the users table)</description>
 
     <dependencies>
+        <!-- Internal shared module -->
+        <dependency>
+            <groupId>com.example</groupId>
+            <artifactId>sample-common</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
@@ -30,13 +30,11 @@
         <dependency>
             <groupId>org.mybatis.spring.boot</groupId>
             <artifactId>mybatis-spring-boot-starter</artifactId>
-            <version>2.2.2</version>
         </dependency>
 
         <dependency>
             <groupId>org.redisson</groupId>
             <artifactId>redisson-spring-boot-starter</artifactId>
-            <version>3.17.0</version>
         </dependency>
 
         <dependency>

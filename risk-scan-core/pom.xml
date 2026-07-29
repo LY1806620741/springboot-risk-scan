@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.riskscan</groupId>
+        <artifactId>springboot-risk-scan-parent</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>risk-scan-core</artifactId>
+    <name>risk-scan-core</name>
+    <description>
+        Pure-Java, PSI-free analysis core for the SpringBoot risk scanner.
+        Contains data models, pure-logic analyzers (cross-project, write-conflict,
+        data-flow, lock-consistency, table-stats) and reporters (Markdown / HTML / JSON).
+        Zero external dependencies; fully unit-testable without an IntelliJ IDEA runtime.
+        Tests are plain Java (run by com.riskscan.core.TestRunner) so they execute in any
+        environment, including fully offline sandboxes with no Maven plugin cache.
+    </description>
+
+    <!--
+        No external dependencies at all: main code uses only the JDK, and tests use a
+        tiny self-contained assertion helper + TestRunner (no JUnit). This keeps the
+        module buildable & testable even with an empty local Maven repository.
+    -->
+    <dependencies/>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Tests are run by TestRunner.main via exec-maven-plugin below. -->
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>run-tests</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>com.riskscan.core.TestRunner</mainClass>
+                            <classpathScope>test</classpathScope>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>
