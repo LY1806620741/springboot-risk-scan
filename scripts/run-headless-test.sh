@@ -91,11 +91,24 @@ START_TIME=$(date +%s)
     -Didea.plugins.path="$SANDBOX_DIR/plugins" \
     -Didea.log.path="$SANDBOX_DIR/log" \
     -Djava.awt.headless=false \
+    -Didea.trust.all.projects=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
     &
 
 IDEA_PID=$!
 echo "IDEA started with PID: $IDEA_PID"
+
+# 等待日志文件出现
+echo "Waiting for IDEA log file to appear..."
+LOG_WAIT_START=$(date +%s)
+while [ ! -f "$LOG_FILE" ] && [ $(( $(date +%s) - LOG_WAIT_START )) -lt 60 ]; do
+    sleep 2
+done
+if [ -f "$LOG_FILE" ]; then
+    echo "✅ Log file found at $LOG_FILE"
+else
+    echo "⚠️  Log file not found after 60s, continuing anyway"
+fi
 
 LIVEPLUGIN_LOADED=false
 FATAL_ERROR=false
@@ -162,7 +175,7 @@ fi
 echo ""
 echo "=== Loaded plugins list from log ==="
 if [ -f "$LOG_FILE" ]; then
-    grep "Loaded bundled plugins" "$LOG_FILE" | head -1 | tr ',' '\n' | grep -i live || echo "(LivePlugin not found in loaded plugins list)"
+    grep -i "Loaded.*plugins" "$LOG_FILE" | head -3 | tr ',' '\n' | grep -i live || echo "(LivePlugin not found in loaded plugins list)"
 fi
 
 echo ""
