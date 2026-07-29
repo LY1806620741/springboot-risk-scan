@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        Root aggregator POM for the springboot-risk-scan project.
+        It aggregates:
+          - risk-scan-core : pure-Java, fully unit-testable analysis core (models + analyzers + reporters)
+          - sample-project : multi-module SpringBoot sample project that the plugin analyzes
+        The live-plugin (concurrency-analyzer/) is a LivePlugin script bundle loaded by IntelliJ IDEA
+        at runtime, so it is NOT a Maven module; it lives alongside and reuses risk-scan-core's design.
+    -->
+    <groupId>com.riskscan</groupId>
+    <artifactId>springboot-risk-scan-parent</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <name>springboot-risk-scan-parent</name>
+    <description>SpringBoot concurrency / consistency risk scanning toolkit (parent)</description>
+
+    <!--
+        Module selection lives in profiles below so the aggregator can be built
+        in a fully offline sandbox. See:
+          - profile "full"    (active by default): risk-scan-core + sample-project
+          - profile "offline" (opt-in):            risk-scan-core only
+        Maven merges <modules> across profiles, so declaring all modules in
+        profiles (and none in the main body) is the only reliable way to let a
+        profile fully determine the reactor.
+    -->
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.source>11</maven.compiler.source>
+        <maven.compiler.target>11</maven.compiler.target>
+        <maven.compiler.release>11</maven.compiler.release>
+        <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
+        <maven.surefire.version>3.2.5</maven.surefire.version>
+        <maven.exec.plugin.version>3.2.0</maven.exec.plugin.version>
+    </properties>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>${maven.compiler.plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>${maven.surefire.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>exec-maven-plugin</artifactId>
+                    <version>${maven.exec.plugin.version}</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+
+    <profiles>
+        <!--
+            Default reactor: the pure-Java analysis core plus the multi-module
+            Spring Boot sample that the IntelliJ plugin scans at runtime.
+            Requires network access (Spring Boot parent + dependencies).
+        -->
+        <profile>
+            <id>full</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <modules>
+                <module>risk-scan-core</module>
+                <module>sample-project</module>
+            </modules>
+        </profile>
+
+        <!--
+            Offline / CI-sandbox profile.
+
+            sample-project pulls spring-boot-starter-parent and other artifacts
+            from Maven Central. In fully offline sandboxes (no plugin cache, no
+            network) those artifacts are unavailable and would fail the
+            aggregator build before risk-scan-core can run its tests.
+
+            Activate with:  mvn -P offline test
+            risk-scan-core is pure-Java (no external deps) and is always buildable.
+        -->
+        <profile>
+            <id>offline</id>
+            <modules>
+                <module>risk-scan-core</module>
+            </modules>
+        </profile>
+    </profiles>
+</project>
