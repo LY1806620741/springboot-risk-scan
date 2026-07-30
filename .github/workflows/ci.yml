@@ -33,7 +33,7 @@ jobs:
           distribution: temurin
           java-version: '11'
 
-      - name: [DIAG] Environment info
+      - name: "[DIAG] Environment info"
         run: |
           echo "=== System Info ==="
           echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -61,7 +61,7 @@ jobs:
         run: mvn -B -ntp -P offline test
         continue-on-error: true
 
-      - name: [DIAG] Test results summary
+      - name: "[DIAG] Test results summary"
         if: always()
         run: |
           echo "=== Test output files ==="
@@ -91,7 +91,7 @@ jobs:
     outputs:
       image-exists: ${{ steps.check.outputs.exists }}
     steps:
-      - name: [DIAG] Environment info
+      - name: "[DIAG] Environment info"
         run: |
           echo "=== System Info ==="
           echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -134,7 +134,7 @@ jobs:
         if: steps.check.outputs.exists != 'true'
         uses: actions/checkout@v4
 
-      - name: [DIAG] Pre-build state
+      - name: "[DIAG] Pre-build state"
         if: steps.check.outputs.exists != 'true'
         run: |
           echo "=== Pre-build disk ==="
@@ -175,7 +175,7 @@ jobs:
             exit 1
           fi
 
-      - name: [DIAG] Post-build state
+      - name: "[DIAG] Post-build state"
         if: steps.check.outputs.exists != 'true'
         run: |
           echo "=== Post-build disk ==="
@@ -208,7 +208,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: [DIAG] Container environment
+      - name: "[DIAG] Container environment"
         run: |
           echo "=============================================="
           echo "=== Container Diagnostic Info ==="
@@ -313,7 +313,7 @@ jobs:
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
 
-      - name: [DIAG] Sandbox setup verification
+      - name: "[DIAG] Sandbox setup verification"
         run: |
           echo "=== Sandbox structure ==="
           find ${SANDBOX_DIR} -maxdepth 4 -type f 2>/dev/null | sort | head -50
@@ -340,7 +340,7 @@ jobs:
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
         timeout-minutes: 10
 
-      - name: [DIAG] Post-headless-test state
+      - name: "[DIAG] Post-headless-test state"
         if: always()
         run: |
           echo "=== Running processes ==="
@@ -370,7 +370,7 @@ jobs:
           OUTPUT_DIR: ${{ github.workspace }}/test-results
         timeout-minutes: 20
 
-      - name: [DIAG] Post-integration-test state
+      - name: "[DIAG] Post-integration-test state"
         if: always()
         run: |
           echo "=== Running processes ==="
@@ -409,7 +409,7 @@ jobs:
             /tmp/idea-*.log
             /opt/idea-sandbox/config/live-plugins/
 
-      - name: [DIAG] Final cleanup state
+      - name: "[DIAG] Final cleanup state"
         if: always()
         run: |
           echo "=== Final processes ==="
