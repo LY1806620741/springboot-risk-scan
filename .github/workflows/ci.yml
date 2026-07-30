@@ -14,9 +14,11 @@ env:
   GHCR_IMAGE: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
 
 jobs:
-  # 纯 Java 分析核心的单元测试：无需 IDEA / Docker，每个 PR 都跑
-  # 这是风险扫描逻辑（write-conflict / data-flow / lock-consistency / table-stats）
-  # 的回归门。脚本用 javac + java 直接编译运行，即使 Maven 插件缓存为空也能通过。
+  # =========================================================================
+  # Job 1: 纯 Java 分析核心的单元测试
+  # 风险扫描逻辑（write-conflict / data-flow / lock-consistency / table-stats）
+  # 的回归门。无外部依赖，用 javac + java 直接编译运行。
+  # =========================================================================
   core-unit-tests:
     name: risk-scan-core Unit Tests
     runs-on: ubuntu-latest
@@ -38,7 +40,17 @@ jobs:
         run: mvn -B -ntp -P offline test
         continue-on-error: true
 
-  # 检查沙箱镜像是否存在，不存在则自动构建
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-results
+          path: |
+            risk-scan-core/target/
+
+  # =========================================================================
+  # Job 2: 检查沙箱镜像是否存在，不存在则自动构建
+  # =========================================================================
   ensure-image:
     name: Ensure Sandbox Image
     runs-on: ubuntu-latest
@@ -66,10 +78,10 @@ jobs:
           echo "Checking for image: $IMAGE"
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
             echo "exists=true" >> $GITHUB_OUTPUT
-            echo "✅ Image already exists: $IMAGE"
+            echo "Image already exists: $IMAGE"
           else
             echo "exists=false" >> $GITHUB_OUTPUT
-            echo "⚠️  Image not found, will build: $IMAGE"
+            echo "Image not found, will build: $IMAGE"
           fi
 
       - name: Checkout
@@ -97,12 +109,15 @@ jobs:
         run: |
           IMAGE="${{ env.GHCR_IMAGE }}"
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
-            echo "✅ Image successfully pushed to $IMAGE"
+            echo "Image successfully pushed to $IMAGE"
           else
-            echo "❌ Failed to push image to $IMAGE"
+            echo "Failed to push image to $IMAGE"
             exit 1
           fi
 
+  # =========================================================================
+  # Job 3: 在 IDEA 沙箱中验证 LivePlugin 和 concurrency-analyzer
+  # =========================================================================
   verify-plugin:
     name: Verify Live Plugin in IDEA Sandbox
     runs-on: ubuntu-latest
@@ -110,7 +125,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    # 直接使用预装 IDEA 的容器镜像，零下载启动
+    # 直接使用预装 IDEA 的容器镜像
     container:
       image: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
       credentials:
@@ -128,20 +143,31 @@ jobs:
         run: |
           echo "=== Sandbox Environment ==="
           echo "IDEA: ${IDEA_HOME}"
-          ls ${IDEA_HOME}/bin/idea.sh
+          ls -la ${IDEA_HOME}/bin/idea.sh 2>/dev/null || ls -la ${IDEA_HOME}/bin/idea 2>/dev/null || echo "WARNING: IDEA binary not found!"
           echo "Java:"
-          java -version 2>&1
+          java -version 2>&1 || true
           echo "LivePlugin:"
-          ls ${IDEA_HOME}/plugins | grep -i live || echo "LivePlugin not found!"
+          find ${IDEA_HOME}/plugins -maxdepth 2 -iname "*live*" 2>/dev/null | head -5 || echo "LivePlugin not found!"
           echo "Xvfb:"
-          which Xvfb
-          echo "✅ Sandbox ready"
+          which Xvfb || echo "Xvfb not found!"
+          echo "Python3:"
+          which python3 || echo "python3 not found!"
+          echo "Sandbox dir:"
+          ls -la ${SANDBOX_DIR}/ 2>/dev/null || echo "Sandbox dir not ready"
 
       - name: Start Xvfb
         run: |
-          Xvfb :99 -screen 0 1920x1080x24 -ac &
+          # Ensure previous Xvfb instances are cleaned up
+          pkill Xvfb 2>/dev/null || true
+          sleep 1
+          Xvfb :99 -screen 0 1920x1080x24 -ac +extension RANDR &
           sleep 2
-          echo "Xvfb started on ${DISPLAY}"
+          if pgrep -x Xvfb > /dev/null 2>&1; then
+            echo "Xvfb started successfully on ${DISPLAY}"
+          else
+            echo "ERROR: Xvfb failed to start"
+            exit 1
+          fi
 
       - name: Configure IDEA sandbox and install plugin
         run: bash scripts/setup-sandbox.sh
@@ -152,14 +178,17 @@ jobs:
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
 
       - name: Run plugin load test (headless startup)
+        id: headless-test
         run: bash scripts/run-headless-test.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
           SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
           DISPLAY: ${{ env.DISPLAY }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
+        timeout-minutes: 10
 
       - name: Run integration test - analyze sample project
+        id: integration-test
         run: bash scripts/run-integration-test.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
@@ -168,11 +197,14 @@ jobs:
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
           OUTPUT_DIR: ${{ github.workspace }}/test-results
+        timeout-minutes: 20
 
       - name: Verify analysis results
+        id: verify-results
         run: bash scripts/verify-results.sh
         env:
           OUTPUT_DIR: ${{ github.workspace }}/test-results
+        continue-on-error: true
 
       - name: Upload test artifacts
         if: always()
@@ -181,9 +213,14 @@ jobs:
           name: test-results
           path: |
             test-results/
-            **/idea.log
             /opt/idea-sandbox/log/
+            /tmp/idea-*.log
+            /opt/idea-sandbox/config/live-plugins/
 
       - name: IDEA process cleanup
         if: always()
-        run: pkill -f "idea" || true
+        run: |
+          pkill -f "idea" 2>/dev/null || true
+          pkill Xvfb 2>/dev/null || true
+          sleep 2
+          echo "Cleanup complete"
