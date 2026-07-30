@@ -1,46 +1,108 @@
 #!/bin/bash
 set -euo pipefail
 
-echo "=== Setting up IDEA sandbox ==="
+# =========================================================================
+# 日志埋点工具函数
+# =========================================================================
+ts() { date '+%Y-%m-%d %H:%M:%S'; }
+log_step()  { echo "[$(ts)] [SETUP] === $1 ==="; }
+log_info()  { echo "[$(ts)] [SETUP]   $1"; }
+log_warn()  { echo "[$(ts)] [SETUP]   ⚠️  $1" >&2; }
+log_error() { echo "[$(ts)] [SETUP]   ❌ $1" >&2; }
+log_dump_file() {
+    local label="$1" file="$2"
+    if [ -f "$file" ]; then
+        log_info "$label: $(wc -c < "$file") bytes, $(wc -l < "$file") lines"
+    else
+        log_warn "$label: file not found ($file)"
+    fi
+}
+log_dump_dir() {
+    local label="$1" dir="$2"
+    if [ -d "$dir" ]; then
+        log_info "$label: $(find "$dir" -maxdepth 1 | wc -l) entries"
+    else
+        log_warn "$label: directory not found ($dir)"
+    fi
+}
+
+log_step "Setting up IDEA sandbox"
 
 IDEA_HOME="${IDEA_HOME:-$HOME/idea}"
 PLUGIN_PATH="${PLUGIN_PATH:-$(pwd)/concurrency-analyzer}"
 SAMPLE_PROJECT="${SAMPLE_PROJECT:-$(pwd)/sample-project}"
 SANDBOX_DIR="${SANDBOX_DIR:-$HOME/idea-sandbox}"
 
-echo "IDEA_HOME: $IDEA_HOME"
-echo "PLUGIN_PATH: $PLUGIN_PATH"
-echo "SAMPLE_PROJECT: $SAMPLE_PROJECT"
-echo "SANDBOX_DIR: $SANDBOX_DIR"
+log_info "IDEA_HOME     = $IDEA_HOME"
+log_info "PLUGIN_PATH   = $PLUGIN_PATH"
+log_info "SAMPLE_PROJECT= $SAMPLE_PROJECT"
+log_info "SANDBOX_DIR   = $SANDBOX_DIR"
+log_info "GITHUB_WORKSPACE = ${GITHUB_WORKSPACE:-<not set>}"
+log_info "HOME           = $HOME"
+log_info "USER           = $(whoami)"
+log_info "PWD            = $(pwd)"
 
-# Create sandbox directories
+# ---- 磁盘空间诊断 ----
+log_step "Disk space before setup"
+df -h / /opt /tmp 2>/dev/null || true
+log_info "Memory: $(free -m 2>/dev/null | head -2 | tail -1 || true)"
+
+# ---- 关键路径存在性检查 ----
+log_step "Checking key paths"
+for p in "$IDEA_HOME" "$IDEA_HOME/bin" "$PLUGIN_PATH" "$SAMPLE_PROJECT"; do
+    if [ -e "$p" ]; then
+        log_info "EXISTS: $p"
+    else
+        log_warn "MISSING: $p"
+    fi
+done
+
+# ---- IDEA 安装目录内容 ----
+if [ -d "$IDEA_HOME" ]; then
+    log_info "IDEA_HOME contents:"
+    ls -la "$IDEA_HOME/" 2>/dev/null | head -20
+    log_info "IDEA_HOME/bin contents:"
+    ls -la "$IDEA_HOME/bin/" 2>/dev/null | head -20
+    log_info "IDEA_HOME/plugins contents:"
+    ls -la "$IDEA_HOME/plugins/" 2>/dev/null | head -30
+fi
+
+# ---- 创建 sandbox 目录 ----
+log_step "Creating sandbox directories"
 mkdir -p "$SANDBOX_DIR/config/options"
 mkdir -p "$SANDBOX_DIR/config/live-plugins"
 mkdir -p "$SANDBOX_DIR/system"
 mkdir -p "$SANDBOX_DIR/plugins"
 mkdir -p "$SANDBOX_DIR/log"
+log_info "Sandbox directories created"
 
 # 将 LivePlugin 从 IDEA 安装目录复制到 sandbox plugins 目录
 # IDEA 通过 -Didea.plugins.path 指向 sandbox，需要在此处能找到 LivePlugin
-echo "Copying LivePlugin to sandbox plugins directory..."
-if [ -d "$IDEA_HOME/plugins" ]; thenhttps://github.com/LY1806620741/springboot-risk-scan/pull/7/conflict?name=scripts%252Frun-headless-test.sh&ancestor_oid=82c1f50d324fcac34f4e7322f548071c421fd882&base_oid=fe71a4b7eb6a32e28808f8800f35448a655ce422&head_oid=b8661a31c5f83b1a7288702d76fba537f6c5681d
+log_step "Copying LivePlugin to sandbox plugins"
+if [ -d "$IDEA_HOME/plugins" ]; then
     for plugin_dir in "$IDEA_HOME/plugins"/*; do
         plugin_name=$(basename "$plugin_dir")
         if echo "$plugin_name" | grep -qi "live.*plugin\|liveplugin"; then
-            echo "  Found LivePlugin: $plugin_dir"
+            log_info "Found LivePlugin: $plugin_dir"
             cp -r "$plugin_dir" "$SANDBOX_DIR/plugins/"
+            log_info "Copied to sandbox: $SANDBOX_DIR/plugins/$plugin_name"
         fi
     done
-fi
-# 验证 LivePlugin 已复制到 sandbox
-if ls "$SANDBOX_DIR/plugins"/*/META-INF/plugin.xml 2>/dev/null | grep -qi live; then
-    echo "✅ LivePlugin copied to sandbox plugins"
 else
-    echo "⚠️  LivePlugin may not be in sandbox plugins directory"
-    ls "$SANDBOX_DIR/plugins/" 2>/dev/null || echo "  (sandbox plugins dir is empty)"
+    log_warn "IDEA_HOME/plugins not found, skipping LivePlugin copy"
+fi
+
+# 验证 LivePlugin 已复制到 sandbox
+log_info "Verifying LivePlugin in sandbox plugins..."
+if ls "$SANDBOX_DIR/plugins"/*/META-INF/plugin.xml 2>/dev/null | grep -qi live; then
+    log_info "✅ LivePlugin found in sandbox"
+else
+    log_warn "LivePlugin may not be in sandbox plugins directory"
+    ls -la "$SANDBOX_DIR/plugins/" 2>/dev/null || log_warn "(sandbox plugins dir is empty)"
 fi
 
 # LivePlugin 配置：启动时自动运行所有插件
+log_step "Writing IDEA config files"
 cat > "$SANDBOX_DIR/config/options/other.xml" << 'EOF'
 <application>
   <component name="GeneralSettings">
@@ -51,6 +113,7 @@ cat > "$SANDBOX_DIR/config/options/other.xml" << 'EOF'
   </component>
 </application>
 EOF
+log_dump_file "other.xml" "$SANDBOX_DIR/config/options/other.xml"
 
 # ============================================================
 # LivePlugin Settings: auto-run plugins on startup
@@ -63,38 +126,58 @@ cat > "$SANDBOX_DIR/config/options/live-plugin-settings.xml" << 'EOF'
   </component>
 </application>
 EOF
+log_dump_file "live-plugin-settings.xml" "$SANDBOX_DIR/config/options/live-plugin-settings.xml"
 
 # ============================================================
 # Deploy concurrency-analyzer plugin to sandbox
 # ============================================================
+log_step "Deploying concurrency-analyzer to sandbox"
 PLUGIN_NAME="concurrency-analyzer"
 TARGET_PLUGIN_DIR="$SANDBOX_DIR/config/live-plugins/$PLUGIN_NAME"
 rm -rf "$TARGET_PLUGIN_DIR"
 mkdir -p "$TARGET_PLUGIN_DIR"
 
-echo "Copying plugin files to sandbox..."
+log_info "Copying plugin files from $PLUGIN_PATH to $TARGET_PLUGIN_DIR"
 if [ -d "$PLUGIN_PATH" ]; then
+    log_dump_dir "Plugin source" "$PLUGIN_PATH"
+    log_info "Plugin source files:"
+    ls -la "$PLUGIN_PATH/"
     cp -r "$PLUGIN_PATH"/* "$TARGET_PLUGIN_DIR/"
-    echo "Plugin files copied to $TARGET_PLUGIN_DIR"
+    log_info "Plugin files copied to $TARGET_PLUGIN_DIR"
+    log_dump_dir "Target plugin dir" "$TARGET_PLUGIN_DIR"
     ls -la "$TARGET_PLUGIN_DIR"
 else
-    echo "ERROR: Plugin path not found: $PLUGIN_PATH"
+    log_error "Plugin path not found: $PLUGIN_PATH"
+    exit 1
+fi
+
+# ---- 验证 plugin.kts ----
+if [ -f "$TARGET_PLUGIN_DIR/plugin.kts" ]; then
+    log_dump_file "plugin.kts" "$TARGET_PLUGIN_DIR/plugin.kts"
+    log_info "plugin.kts first 10 lines:"
+    head -10 "$TARGET_PLUGIN_DIR/plugin.kts" || true
+else
+    log_error "plugin.kts not found in $TARGET_PLUGIN_DIR"
     exit 1
 fi
 
 # ============================================================
 # Create IDEA properties file for sandbox isolation
 # ============================================================
+log_step "Creating idea.properties"
 cat > "$SANDBOX_DIR/config/idea.properties" << EOF
 idea.config.path=$SANDBOX_DIR/config
 idea.system.path=$SANDBOX_DIR/system
 idea.plugins.path=$SANDBOX_DIR/plugins
 idea.log.path=$SANDBOX_DIR/log
 EOF
+log_info "idea.properties written:"
+cat "$SANDBOX_DIR/config/idea.properties"
 
 # ============================================================
 # Disable non-essential plugins to speed up startup
 # ============================================================
+log_step "Disabling non-essential plugins"
 mkdir -p "$SANDBOX_DIR/config"
 cat > "$SANDBOX_DIR/config/disabled_plugins.txt" << 'EOF'
 # Disable plugins that are not needed for CI testing to speed up startup
@@ -105,12 +188,20 @@ org.jetbrains.idea.maven
 org.jetbrains.plugins.gradle
 org.jetbrains.kotlin
 EOF
+log_dump_file "disabled_plugins.txt" "$SANDBOX_DIR/config/disabled_plugins.txt"
 
-echo "Sandbox setup complete"
+# ---- 磁盘空间后诊断 ----
+log_step "Disk space after setup"
+df -h / /opt /tmp 2>/dev/null || true
+
+log_step "Sandbox setup complete"
 if [ -n "${GITHUB_ENV:-}" ]; then
     echo "SANDBOX_DIR=$SANDBOX_DIR" >> "$GITHUB_ENV"
+    log_info "Wrote SANDBOX_DIR to GITHUB_ENV"
 fi
 
-echo ""
-echo "=== Sandbox structure ==="
-find "$SANDBOX_DIR" -maxdepth 4 -type f | sort | head -30
+log_step "Sandbox structure overview"
+find "$SANDBOX_DIR" -maxdepth 4 -type f 2>/dev/null | sort | head -40
+log_info "Total files in sandbox: $(find "$SANDBOX_DIR" -type f 2>/dev/null | wc -l)"
+log_info "Total dirs in sandbox:  $(find "$SANDBOX_DIR" -type d 2>/dev/null | wc -l)"
+log_info "Sandbox disk usage: $(du -sh "$SANDBOX_DIR" 2>/dev/null | cut -f1)"

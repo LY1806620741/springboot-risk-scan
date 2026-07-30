@@ -1,7 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 
-echo "=== Running Headless Plugin Load Test ==="
+# =========================================================================
+# 日志埋点工具函数
+# =========================================================================
+ts() { date '+%Y-%m-%d %H:%M:%S'; }
+log_step()  { echo "[$(ts)] [HEADLESS] === $1 ==="; }
+log_info()  { echo "[$(ts)] [HEADLESS]   $1"; }
+log_warn()  { echo "[$(ts)] [HEADLESS]   ⚠️  $1" >&2; }
+log_error() { echo "[$(ts)] [HEADLESS]   ❌ $1" >&2; }
+
+log_step "Running Headless Plugin Load Test"
 
 IDEA_HOME="${IDEA_HOME:-$HOME/idea}"
 SANDBOX_DIR="${SANDBOX_DIR:-$HOME/idea-sandbox}"
@@ -12,88 +21,150 @@ TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-180}"
 LOG_FILE="$SANDBOX_DIR/log/idea.log"
 mkdir -p "$(dirname "$LOG_FILE")"
 
+log_info "IDEA_HOME     = $IDEA_HOME"
+log_info "SANDBOX_DIR   = $SANDBOX_DIR"
+log_info "PLUGIN_PATH   = $PLUGIN_PATH"
+log_info "DISPLAY       = $DISPLAY"
+log_info "TIMEOUT       = ${TIMEOUT_SECONDS}s"
+log_info "LOG_FILE      = $LOG_FILE"
+log_info "PWD           = $(pwd)"
+
+# ---- 磁盘空间和内存 ----
+log_step "System resources at start"
+df -h / /opt /tmp 2>/dev/null || true
+log_info "Memory: $(free -m 2>/dev/null | grep Mem || true)"
+
+# ---- 检查 IDEA 二进制 ----
 IDEA_BIN="$IDEA_HOME/bin/idea.sh"
 if [ ! -f "$IDEA_BIN" ]; then
     IDEA_BIN="$IDEA_HOME/bin/idea"
 fi
 
 if [ ! -f "$IDEA_BIN" ]; then
-    echo "ERROR: IDEA binary not found at $IDEA_HOME/bin/"
-    ls "$IDEA_HOME/bin/" 2>/dev/null || true
+    log_error "IDEA binary not found at $IDEA_HOME/bin/"
+    ls -la "$IDEA_HOME/bin/" 2>/dev/null || true
     exit 1
 fi
 
-echo "Using IDEA binary: $IDEA_BIN"
+log_info "Using IDEA binary: $IDEA_BIN"
+log_info "IDEA binary size: $(wc -c < "$IDEA_BIN") bytes"
+log_info "IDEA binary type: $(file "$IDEA_BIN" 2>/dev/null || true)"
 
-# Check that Xvfb is running
+# ---- 检查 Java ----
+log_step "Java environment"
+java -version 2>&1 || true
+log_info "JAVA_HOME = ${JAVA_HOME:-<not set>}"
+log_info "which java = $(which java 2>/dev/null || echo '<not found>')"
+
+# ---- 检查 Xvfb ----
+log_step "Xvfb status"
 if ! pgrep -x Xvfb > /dev/null 2>&1; then
-    echo "WARNING: Xvfb is not running. Starting Xvfb..."
+    log_warn "Xvfb is not running. Starting Xvfb..."
     Xvfb "$DISPLAY" -screen 0 1920x1080x24 -ac &
     sleep 2
+    if pgrep -x Xvfb > /dev/null 2>&1; then
+        log_info "Xvfb started successfully"
+    else
+        log_error "Xvfb failed to start"
+        exit 1
+    fi
+else
+    log_info "Xvfb already running"
 fi
 export DISPLAY
+log_info "DISPLAY exported as $DISPLAY"
 
 # Step 1: Verify LivePlugin is installed in IDEA plugins directory
-echo ""
-echo "--- Step 1: Verify LivePlugin installation ---"
+log_step "Step 1: Verify LivePlugin installation"
 LIVEPLUGIN_DIR=$(find "$IDEA_HOME/plugins" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1)
 if [ -z "$LIVEPLUGIN_DIR" ]; then
-    echo "ERROR: LivePlugin not found in $IDEA_HOME/plugins/"
-    ls "$IDEA_HOME/plugins/" 2>/dev/null | head -30 || true
-    echo "Attempting to install LivePlugin..."
+    log_error "LivePlugin not found in $IDEA_HOME/plugins/"
+    log_info "Plugins directory contents:"
+    ls -la "$IDEA_HOME/plugins/" 2>/dev/null | head -30 || true
+    log_info "Attempting to install LivePlugin..."
     bash "$(dirname "$0")/install-live-plugin.sh" "$IDEA_HOME"
     LIVEPLUGIN_DIR=$(find "$IDEA_HOME/plugins" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1)
     if [ -z "$LIVEPLUGIN_DIR" ]; then
-        echo "FATAL: Could not install LivePlugin. Aborting."
+        log_error "FATAL: Could not install LivePlugin. Aborting."
         exit 1
     fi
 fi
-echo "LivePlugin found at: $LIVEPLUGIN_DIR"
+log_info "LivePlugin found at: $LIVEPLUGIN_DIR"
+log_info "LivePlugin contents:"
+ls -la "$LIVEPLUGIN_DIR/" 2>/dev/null | head -10
 
 # Step 2: Verify plugin files are deployed to sandbox
-echo ""
-echo "--- Step 2: Verify plugin files in sandbox ---"
+log_step "Step 2: Verify plugin files in sandbox"
 LIVE_PLUGINS_DIR="$SANDBOX_DIR/config/live-plugins"
 TARGET_PLUGIN_DIR="$LIVE_PLUGINS_DIR/concurrency-analyzer"
 
 if [ ! -d "$LIVE_PLUGINS_DIR" ]; then
-    echo "Creating live-plugins dir..."
+    log_info "Creating live-plugins dir..."
     mkdir -p "$LIVE_PLUGINS_DIR"
 fi
 
 if [ ! -f "$TARGET_PLUGIN_DIR/plugin.kts" ]; then
-    echo "Copying concurrency-analyzer to sandbox..."
+    log_info "Copying concurrency-analyzer to sandbox..."
     mkdir -p "$TARGET_PLUGIN_DIR"
-    cp -r "$PLUGIN_PATH"/* "$TARGET_PLUGIN_DIR/"
+    if [ -d "$PLUGIN_PATH" ]; then
+        cp -r "$PLUGIN_PATH"/* "$TARGET_PLUGIN_DIR/"
+        log_info "Copied $(ls "$TARGET_PLUGIN_DIR" | wc -l) files"
+    else
+        log_error "Plugin source not found: $PLUGIN_PATH"
+        exit 1
+    fi
 fi
 
-echo "Plugin files in sandbox:"
+log_info "Plugin files in sandbox:"
 ls -la "$TARGET_PLUGIN_DIR/"
 
+# ---- 列出 sandbox 结构 ----
+log_info "Sandbox config/live-plugins structure:"
+find "$LIVE_PLUGINS_DIR" -type f 2>/dev/null | sort | head -30
+
 # Step 3: Basic plugin.kts sanity check
-echo ""
-echo "--- Step 3: Basic plugin.kts sanity check ---"
+log_step "Step 3: Basic plugin.kts sanity check"
 if [ ! -f "$TARGET_PLUGIN_DIR/plugin.kts" ]; then
-    echo "ERROR: plugin.kts not found in $TARGET_PLUGIN_DIR"
+    log_error "plugin.kts not found in $TARGET_PLUGIN_DIR"
     exit 1
 fi
 
 PLUGIN_KTS_SIZE=$(wc -c < "$TARGET_PLUGIN_DIR/plugin.kts")
-echo "plugin.kts size: ${PLUGIN_KTS_SIZE} bytes"
+log_info "plugin.kts size: ${PLUGIN_KTS_SIZE} bytes"
 
 # Check for expected patterns
 REQUIRED_PATTERNS=("import com.intellij.openapi.action" "fun ")
+all_ok=true
 for pattern in "${REQUIRED_PATTERNS[@]}"; do
     if ! grep -q "$pattern" "$TARGET_PLUGIN_DIR/plugin.kts"; then
-        echo "ERROR: plugin.kts missing expected pattern: $pattern"
-        exit 1
+        log_error "plugin.kts missing expected pattern: $pattern"
+        all_ok=false
+    else
+        log_info "Found pattern in plugin.kts: $pattern"
     fi
 done
-echo "plugin.kts structure looks valid"
+if [ "$all_ok" = false ]; then
+    log_error "plugin.kts structure check failed"
+    log_info "plugin.kts content (first 30 lines):"
+    head -30 "$TARGET_PLUGIN_DIR/plugin.kts" || true
+    exit 1
+fi
+log_info "plugin.kts structure looks valid"
 
 # Step 4: Start IDEA and verify LivePlugin loads
-echo ""
-echo "--- Step 4: Start IDEA and verify LivePlugin loads ---"
+log_step "Step 4: Start IDEA and verify LivePlugin loads"
+
+# ---- Dump the full command line for debugging ----
+log_info "IDEA command line:"
+echo "  $IDEA_BIN \\"
+echo "    -Didea.config.path=$SANDBOX_DIR/config \\"
+echo "    -Didea.system.path=$SANDBOX_DIR/system \\"
+echo "    -Didea.plugins.path=$SANDBOX_DIR/plugins \\"
+echo "    -Didea.log.path=$SANDBOX_DIR/log \\"
+echo "    -Djava.awt.headless=false \\"
+echo "    -Didea.trust.all.projects=true \\"
+echo "    -Dliveplugin.runAllPluginsOnStartup=true \\"
+echo "    -Didea.ProcessCanceledException=disabled"
 
 START_TIME=$(date +%s)
 
@@ -110,42 +181,61 @@ START_TIME=$(date +%s)
     > /tmp/idea-stdout.log 2>&1 &
 
 IDEA_PID=$!
-echo "IDEA started with PID: $IDEA_PID"
+log_info "IDEA started with PID: $IDEA_PID"
+
+# ---- 等待 IDEA 进程确认存活 ----
+sleep 2
+if kill -0 "$IDEA_PID" 2>/dev/null; then
+    log_info "IDEA process confirmed alive (PID $IDEA_PID)"
+else
+    log_error "IDEA process died immediately after start!"
+    log_info "Checking stdout for errors:"
+    cat /tmp/idea-stdout.log 2>/dev/null || log_info "(stdout log empty)"
+    exit 1
+fi
 
 # 等待日志文件出现
-echo "Waiting for IDEA log file to appear..."
+log_info "Waiting for IDEA log file to appear..."
 LOG_WAIT_START=$(date +%s)
 while [ ! -f "$LOG_FILE" ] && [ $(( $(date +%s) - LOG_WAIT_START )) -lt 60 ]; do
     sleep 2
 done
 if [ -f "$LOG_FILE" ]; then
-    echo "✅ Log file found at $LOG_FILE"
+    log_info "✅ Log file found at $LOG_FILE ($(wc -c < "$LOG_FILE") bytes)"
 else
-    echo "⚠️  Log file not found after 60s, continuing anyway"
+    log_warn "Log file not found after 60s, continuing anyway"
+    log_info "Checking /tmp for any idea logs:"
+    find /tmp -name "idea*" -type f 2>/dev/null | head -10 || true
 fi
 
 LIVEPLUGIN_LOADED=false
 FATAL_ERROR=false
 IDEA_READY=false
+LAST_LOG_CHECK=$(date +%s)
 
 while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
+    ELAPSED=$(( $(date +%s) - START_TIME ))
+
     # Check if IDEA process is still alive
     if ! kill -0 "$IDEA_PID" 2>/dev/null; then
-        echo "IDEA process exited (PID $IDEA_PID)"
-        # Check if exit was due to normal completion
+        log_info "IDEA process exited (PID $IDEA_PID) at ${ELAPSED}s"
         wait "$IDEA_PID" 2>/dev/null || true
         IDEA_EXIT_CODE=$?
-        echo "IDEA exit code: $IDEA_EXIT_CODE"
+        log_info "IDEA exit code: $IDEA_EXIT_CODE"
+
         if [ -f "$LOG_FILE" ]; then
-            # Try to figure out if LivePlugin was loaded before exit
+            log_info "Log file size: $(wc -c < "$LOG_FILE") bytes"
             if grep -qi "LivePlugin" "$LOG_FILE" 2>/dev/null; then
-                echo "LivePlugin was detected in log before exit"
+                log_info "LivePlugin was detected in log before exit"
                 LIVEPLUGIN_LOADED=true
             else
-                echo "LivePlugin was NOT detected in log before exit"
+                log_info "LivePlugin was NOT detected in log before exit"
+                log_info "Last 30 lines of log:"
+                tail -30 "$LOG_FILE" || true
                 FATAL_ERROR=true
             fi
         else
+            log_error "No log file found at exit"
             FATAL_ERROR=true
         fi
         break
@@ -154,64 +244,102 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
     if [ -f "$LOG_FILE" ]; then
         # Check for fatal errors first
         if grep -qi "Fatal error initializing\|java.lang.OutOfMemoryError\|java.lang.StackOverflowError\|Start Failed\|Corrupted installation\|cannot start" "$LOG_FILE" 2>/dev/null; then
-            echo "FATAL: IDEA reported a fatal error"
+            log_error "FATAL: IDEA reported a fatal error"
+            log_info "Fatal error context:"
+            grep -i -A2 -B2 "Fatal error\|OutOfMemory\|StackOverflow\|Start Failed\|Corrupted\|cannot start" "$LOG_FILE" 2>/dev/null | head -20 || true
             FATAL_ERROR=true
             break
         fi
 
         # Check for LivePlugin in the log with broader patterns
         if grep -qi "LivePlugin" "$LOG_FILE" 2>/dev/null; then
-            # IDEA log uses various formats. Check for common patterns:
-            # - "LivePlugin" appearing in any log line
-            # - LivePlugin in the plugin descriptors / loaded plugins
-            # - LivePlugin component initialization
             LIVEPLUGIN_LOADED=true
-            echo "LivePlugin detected in idea.log"
+            log_info "LivePlugin detected in idea.log at ${ELAPSED}s"
+            log_info "LivePlugin log lines:"
+            grep -i "LivePlugin" "$LOG_FILE" 2>/dev/null | head -10 || true
             break
         fi
 
-        # Also check if IDEA itself is ready (has finished initializing)
+        # Also check if IDEA itself is ready
         if ! $IDEA_READY && grep -qi "ide performance.*started\|IDE started\|Startup completed\|Welcome screen" "$LOG_FILE" 2>/dev/null; then
             IDEA_READY=true
-            echo "IDEA appears to be ready. Waiting for LivePlugin log entries..."
+            log_info "IDEA appears to be ready at ${ELAPSED}s. Waiting for LivePlugin log entries..."
         fi
     fi
 
     # If IDEA has been running for > 60s and LivePlugin still not detected, check stdout
-    ELAPSED=$(( $(date +%s) - START_TIME ))
     if [ $ELAPSED -gt 60 ] && [ -f /tmp/idea-stdout.log ]; then
         if grep -qi "LivePlugin.*not found\|Cannot load plugin\|plugin.*error\|PluginManager.*error" /tmp/idea-stdout.log 2>/dev/null; then
-            echo "Plugin loading error detected in stdout"
+            log_error "Plugin loading error detected in stdout"
+            log_info "Error context from stdout:"
+            grep -i -A2 "LivePlugin\|plugin.*error\|PluginManager" /tmp/idea-stdout.log 2>/dev/null | head -20 || true
             FATAL_ERROR=true
             break
         fi
     fi
 
-    sleep 5
-    if [ $(( ELAPSED % 30 )) -eq 0 ] || [ $ELAPSED -lt 10 ]; then
-        echo "  ... still waiting (${ELAPSED}s elapsed)"
+    # ---- 定期输出进程状态 ----
+    if [ $(( ELAPSED % 30 )) -eq 0 ] && [ $(( ELAPSED - LAST_LOG_CHECK )) -ge 30 ]; then
+        LAST_LOG_CHECK=$ELAPSED
+        log_info "  ... still waiting (${ELAPSED}s elapsed, PID=$IDEA_PID alive)"
+        if [ -f "$LOG_FILE" ]; then
+            log_info "  Log file: $(wc -c < "$LOG_FILE") bytes, $(wc -l < "$LOG_FILE") lines"
+            log_info "  Log tail (last 3 lines):"
+            tail -3 "$LOG_FILE" | while read -r line; do log_info "    $line"; done
+        fi
+        # 进程资源使用
+        if ps -p "$IDEA_PID" -o pid,rss,vsz,pcpu,comm 2>/dev/null | tail -1; then
+            true
+        fi
     fi
+
+    sleep 5
 done
+
+# ---- 输出诊断信息 ----
+log_step "Diagnostic output"
 
 echo ""
 echo "=== IDEA log snippet (last 80 lines) ==="
 if [ -f "$LOG_FILE" ]; then
+    log_info "Log file: $(wc -c < "$LOG_FILE") bytes, $(wc -l < "$LOG_FILE") lines"
     tail -80 "$LOG_FILE"
 else
-    echo "Log file not found: $LOG_FILE"
+    log_warn "Log file not found: $LOG_FILE"
 fi
 
 echo ""
 echo "=== IDEA stdout (last 40 lines) ==="
 if [ -f /tmp/idea-stdout.log ]; then
     tail -40 /tmp/idea-stdout.log
+else
+    log_info "(stdout log not found)"
 fi
 
 echo ""
 echo "=== LivePlugin-related log lines ==="
 if [ -f "$LOG_FILE" ]; then
-    grep -i "Loaded.*plugins" "$LOG_FILE" | head -3 | tr ',' '\n' | grep -i live || echo "(LivePlugin not found in loaded plugins list)"
+    grep -i "Loaded.*plugins" "$LOG_FILE" 2>/dev/null | head -3 | tr ',' '\n' | grep -i live || echo "(LivePlugin not found in loaded plugins list)"
+    echo ""
+    echo "=== All LivePlugin mentions ==="
+    grep -i "liveplugin\|LivePlugin" "$LOG_FILE" 2>/dev/null | head -20 || echo "(no LivePlugin mentions found)"
+    echo ""
+    echo "=== Plugin loading errors ==="
+    grep -i "plugin.*error\|cannot load.*plugin\|plugin.*disabled\|plugin.*fail" "$LOG_FILE" 2>/dev/null | head -15 || echo "(no plugin errors found)"
 fi
+
+echo ""
+echo "=== IDEA process info ==="
+if kill -0 "$IDEA_PID" 2>/dev/null; then
+    ps -p "$IDEA_PID" -o pid,rss,vsz,pcpu,etime,comm 2>/dev/null || true
+else
+    echo "IDEA process not running"
+fi
+
+echo ""
+echo "=== System resources at end ==="
+df -h / /opt /tmp 2>/dev/null || true
+log_info "Memory: $(free -m 2>/dev/null | grep Mem || true)"
 
 echo ""
 echo "=== Cleanup ==="
@@ -219,6 +347,7 @@ kill $IDEA_PID 2>/dev/null || true
 sleep 2
 pkill -f "idea" 2>/dev/null || true
 sleep 2
+log_info "Cleanup complete"
 
 if [ "$LIVEPLUGIN_LOADED" = true ]; then
     echo ""
