@@ -370,7 +370,7 @@ echo "    -Didea.system.path=$SANDBOX_DIR/system \\"
 echo "    -Didea.plugins.path=$SANDBOX_DIR/plugins \\"
 echo "    -Didea.log.path=$SANDBOX_DIR/log \\"
 echo "    -Djava.awt.headless=false \\"
-echo "    -Didea.trust.all.projects=true \\"
+echo "    -Didea.trust.disabled=true \\"
 echo "    -Dliveplugin.runAllPluginsOnStartup=true"
 
 START_TIME=$(date +%s)
@@ -383,7 +383,7 @@ START_TIME=$(date +%s)
     -Didea.plugins.path="$SANDBOX_DIR/plugins" \
     -Didea.log.path="$SANDBOX_DIR/log" \
     -Djava.awt.headless=false \
-    -Didea.trust.all.projects=true \
+    -Didea.trust.disabled=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
     > /tmp/idea-integration-stdout.log 2>&1 &
 
