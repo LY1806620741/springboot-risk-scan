@@ -290,6 +290,7 @@ START_TIME=$(date +%s)
     -Didea.plugins.path="$SANDBOX_DIR/plugins" \
     -Didea.log.path="$SANDBOX_DIR/log" \
     -Djava.awt.headless=false \
+    -Didea.trust.all.projects=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
     > /tmp/idea-integration-stdout.log 2>&1 &
 
