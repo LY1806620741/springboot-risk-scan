@@ -33,12 +33,42 @@ jobs:
           distribution: temurin
           java-version: '11'
 
+      - name: [DIAG] Environment info
+        run: |
+          echo "=== System Info ==="
+          echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "Hostname: $(hostname)"
+          echo "Arch: $(uname -m)"
+          echo "Kernel: $(uname -r)"
+          echo ""
+          echo "=== Disk Space ==="
+          df -h
+          echo ""
+          echo "=== Memory ==="
+          free -m
+          echo ""
+          echo "=== Java ==="
+          java -version 2>&1 || true
+          echo "JAVA_HOME: ${JAVA_HOME:-<not set>}"
+          echo ""
+          echo "=== Workspace ==="
+          ls -la
+
       - name: Run risk-scan-core tests (offline / no Maven plugins required)
         run: bash scripts/run-tests-offline.sh --clean
 
       - name: Also verify Maven build (offline profile, best-effort)
         run: mvn -B -ntp -P offline test
         continue-on-error: true
+
+      - name: [DIAG] Test results summary
+        if: always()
+        run: |
+          echo "=== Test output files ==="
+          find risk-scan-core/target -type f 2>/dev/null | sort | head -50 || echo "(no target dir)"
+          echo ""
+          echo "=== Disk after tests ==="
+          df -h
 
       - name: Upload test artifacts
         if: always()
@@ -61,6 +91,20 @@ jobs:
     outputs:
       image-exists: ${{ steps.check.outputs.exists }}
     steps:
+      - name: [DIAG] Environment info
+        run: |
+          echo "=== System Info ==="
+          echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "Actor: ${{ github.actor }}"
+          echo "Event: ${{ github.event_name }}"
+          echo "Ref: ${{ github.ref }}"
+          echo ""
+          echo "=== Disk Space ==="
+          df -h
+          echo ""
+          echo "=== Memory ==="
+          free -m
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -76,9 +120,11 @@ jobs:
         run: |
           IMAGE="${{ env.GHCR_IMAGE }}"
           echo "Checking for image: $IMAGE"
+          echo "Target image: $IMAGE"
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
             echo "exists=true" >> $GITHUB_OUTPUT
             echo "Image already exists: $IMAGE"
+            docker manifest inspect "$IMAGE" | head -20
           else
             echo "exists=false" >> $GITHUB_OUTPUT
             echo "Image not found, will build: $IMAGE"
@@ -87,6 +133,18 @@ jobs:
       - name: Checkout
         if: steps.check.outputs.exists != 'true'
         uses: actions/checkout@v4
+
+      - name: [DIAG] Pre-build state
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          echo "=== Pre-build disk ==="
+          df -h
+          echo ""
+          echo "=== Docker info ==="
+          docker info 2>/dev/null | head -20 || true
+          echo ""
+          echo "=== Docker Buildx ==="
+          docker buildx ls 2>/dev/null || true
 
       - name: Build and push image
         if: steps.check.outputs.exists != 'true'
@@ -108,12 +166,23 @@ jobs:
         if: steps.check.outputs.exists != 'true'
         run: |
           IMAGE="${{ env.GHCR_IMAGE }}"
+          echo "Verifying image: $IMAGE"
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
             echo "Image successfully pushed to $IMAGE"
+            docker manifest inspect "$IMAGE" | head -20
           else
             echo "Failed to push image to $IMAGE"
             exit 1
           fi
+
+      - name: [DIAG] Post-build state
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          echo "=== Post-build disk ==="
+          df -h
+          echo ""
+          echo "=== Docker images ==="
+          docker images 2>/dev/null | head -20 || true
 
   # =========================================================================
   # Job 3: 在 IDEA 沙箱中验证 LivePlugin 和 concurrency-analyzer
@@ -139,6 +208,52 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: [DIAG] Container environment
+        run: |
+          echo "=============================================="
+          echo "=== Container Diagnostic Info ==="
+          echo "=============================================="
+          echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "Hostname: $(hostname)"
+          echo "User: $(whoami)"
+          echo "PWD: $(pwd)"
+          echo "HOME: $HOME"
+          echo ""
+          echo "=== Environment Variables ==="
+          echo "IDEA_HOME=${IDEA_HOME:-<not set>}"
+          echo "SANDBOX_DIR=${SANDBOX_DIR:-<not set>}"
+          echo "DISPLAY=${DISPLAY:-<not set>}"
+          echo "GITHUB_WORKSPACE=${GITHUB_WORKSPACE:-<not set>}"
+          echo ""
+          echo "=== Disk Space ==="
+          df -h
+          echo ""
+          echo "=== Memory ==="
+          free -m
+          echo ""
+          echo "=== CPU ==="
+          nproc
+          echo ""
+          echo "=== Network ==="
+          ip addr 2>/dev/null | head -20 || true
+          echo ""
+          echo "=== OS ==="
+          cat /etc/os-release 2>/dev/null | head -5 || true
+          echo ""
+          echo "=== Java ==="
+          java -version 2>&1 || true
+          echo "JAVA_HOME: ${JAVA_HOME:-<not set>}"
+          echo ""
+          echo "=== IDEA ==="
+          ls -la /opt/idea/ 2>/dev/null | head -20 || echo "IDEA not found at /opt/idea"
+          ls -la /opt/idea/bin/ 2>/dev/null | head -10 || true
+          echo ""
+          echo "=== Workspace ==="
+          ls -la "$GITHUB_WORKSPACE" 2>/dev/null || ls -la
+          echo ""
+          echo "=== Scripts ==="
+          ls -la scripts/ 2>/dev/null || echo "scripts/ not found"
+
       - name: Verify sandbox environment
         run: |
           echo "=== Sandbox Environment ==="
@@ -148,34 +263,72 @@ jobs:
           java -version 2>&1 || true
           echo "LivePlugin:"
           find ${IDEA_HOME}/plugins -maxdepth 2 -iname "*live*" 2>/dev/null | head -5 || echo "LivePlugin not found!"
+          if find ${IDEA_HOME}/plugins -maxdepth 2 -iname "*live*" 2>/dev/null | head -1 | grep -q .; then
+            echo "  LivePlugin installed!"
+          else
+            echo "  LivePlugin NOT installed!"
+          fi
           echo "Xvfb:"
           which Xvfb || echo "Xvfb not found!"
+          echo "Xvfb version:"
+          Xvfb -version 2>&1 || true
           echo "Python3:"
           which python3 || echo "python3 not found!"
           echo "Sandbox dir:"
           ls -la ${SANDBOX_DIR}/ 2>/dev/null || echo "Sandbox dir not ready"
+          echo ""
+          echo "=== All IDEA plugins ==="
+          ls -la ${IDEA_HOME}/plugins/ 2>/dev/null | head -50 || echo "No plugins dir"
 
       - name: Start Xvfb
+        id: xvfb
         run: |
+          echo "Starting Xvfb..."
           # Ensure previous Xvfb instances are cleaned up
           pkill Xvfb 2>/dev/null || true
           sleep 1
           Xvfb :99 -screen 0 1920x1080x24 -ac +extension RANDR &
+          XVFB_PID=$!
           sleep 2
           if pgrep -x Xvfb > /dev/null 2>&1; then
-            echo "Xvfb started successfully on ${DISPLAY}"
+            echo "Xvfb started successfully on ${DISPLAY} (PID: $XVFB_PID)"
           else
             echo "ERROR: Xvfb failed to start"
+            echo "Checking for Xvfb binary:"
+            which Xvfb || echo "Xvfb not found"
+            echo "Checking /tmp/.X11-unix:"
+            ls -la /tmp/.X11-unix/ 2>/dev/null || echo "No X11 socket dir"
             exit 1
           fi
+          echo "xvfb_pid=$XVFB_PID" >> $GITHUB_OUTPUT
+          echo "Xvfb process list:"
+          ps aux | grep -i xvfb | grep -v grep || true
 
       - name: Configure IDEA sandbox and install plugin
+        id: setup
         run: bash scripts/setup-sandbox.sh
         env:
           IDEA_HOME: ${{ env.IDEA_HOME }}
           SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
+
+      - name: [DIAG] Sandbox setup verification
+        run: |
+          echo "=== Sandbox structure ==="
+          find ${SANDBOX_DIR} -maxdepth 4 -type f 2>/dev/null | sort | head -50
+          echo ""
+          echo "=== Sandbox disk usage ==="
+          du -sh ${SANDBOX_DIR} 2>/dev/null || true
+          echo ""
+          echo "=== Sandbox plugins ==="
+          ls -la ${SANDBOX_DIR}/plugins/ 2>/dev/null || echo "(empty)"
+          echo ""
+          echo "=== Sandbox live-plugins ==="
+          ls -la ${SANDBOX_DIR}/config/live-plugins/ 2>/dev/null || echo "(empty)"
+          echo ""
+          echo "=== Memory ==="
+          free -m
 
       - name: Run plugin load test (headless startup)
         id: headless-test
@@ -186,6 +339,24 @@ jobs:
           DISPLAY: ${{ env.DISPLAY }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
         timeout-minutes: 10
+
+      - name: [DIAG] Post-headless-test state
+        if: always()
+        run: |
+          echo "=== Running processes ==="
+          ps aux 2>/dev/null | head -30 || true
+          echo ""
+          echo "=== IDEA processes ==="
+          ps aux | grep -i idea | grep -v grep || echo "(no IDEA processes)"
+          echo ""
+          echo "=== Xvfb processes ==="
+          ps aux | grep -i xvfb | grep -v grep || echo "(no Xvfb processes)"
+          echo ""
+          echo "=== Memory ==="
+          free -m
+          echo ""
+          echo "=== Disk ==="
+          df -h
 
       - name: Run integration test - analyze sample project
         id: integration-test
@@ -198,6 +369,27 @@ jobs:
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
           OUTPUT_DIR: ${{ github.workspace }}/test-results
         timeout-minutes: 20
+
+      - name: [DIAG] Post-integration-test state
+        if: always()
+        run: |
+          echo "=== Running processes ==="
+          ps aux 2>/dev/null | head -30 || true
+          echo ""
+          echo "=== Output directory ==="
+          ls -la test-results/ 2>/dev/null || echo "(no output dir)"
+          echo ""
+          echo "=== Sandbox logs ==="
+          ls -la ${SANDBOX_DIR}/log/ 2>/dev/null || echo "(no sandbox log dir)"
+          echo ""
+          echo "=== /tmp idea logs ==="
+          ls -la /tmp/idea* 2>/dev/null || echo "(no tmp idea logs)"
+          echo ""
+          echo "=== Memory ==="
+          free -m
+          echo ""
+          echo "=== Disk ==="
+          df -h
 
       - name: Verify analysis results
         id: verify-results
@@ -217,10 +409,25 @@ jobs:
             /tmp/idea-*.log
             /opt/idea-sandbox/config/live-plugins/
 
+      - name: [DIAG] Final cleanup state
+        if: always()
+        run: |
+          echo "=== Final processes ==="
+          ps aux 2>/dev/null | head -30 || true
+          echo ""
+          echo "=== Final disk ==="
+          df -h
+          echo ""
+          echo "=== Final memory ==="
+          free -m
+
       - name: IDEA process cleanup
         if: always()
         run: |
+          echo "Cleaning up IDEA and Xvfb processes..."
           pkill -f "idea" 2>/dev/null || true
           pkill Xvfb 2>/dev/null || true
           sleep 2
+          echo "=== Remaining processes ==="
+          ps aux 2>/dev/null | grep -E "idea|Xvfb" | grep -v grep || echo "(all clean)"
           echo "Cleanup complete"

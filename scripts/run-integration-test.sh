@@ -1,7 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 
-echo "=== Running Integration Test (Sample Project Analysis) ==="
+# =========================================================================
+# 日志埋点工具函数
+# =========================================================================
+ts() { date '+%Y-%m-%d %H:%M:%S'; }
+log_step()  { echo "[$(ts)] [INTEG] === $1 ==="; }
+log_info()  { echo "[$(ts)] [INTEG]   $1"; }
+log_warn()  { echo "[$(ts)] [INTEG]   ⚠️  $1" >&2; }
+log_error() { echo "[$(ts)] [INTEG]   ❌ $1" >&2; }
+
+log_step "Running Integration Test (Sample Project Analysis)"
 
 IDEA_HOME="${IDEA_HOME:-$HOME/idea}"
 SANDBOX_DIR="${SANDBOX_DIR:-$HOME/idea-sandbox}"
@@ -13,29 +22,62 @@ TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-600}"
 
 mkdir -p "$OUTPUT_DIR"
 
-echo "IDEA_HOME: $IDEA_HOME"
-echo "SAMPLE_PROJECT: $SAMPLE_PROJECT"
-echo "OUTPUT_DIR: $OUTPUT_DIR"
+log_info "IDEA_HOME      = $IDEA_HOME"
+log_info "SANDBOX_DIR    = $SANDBOX_DIR"
+log_info "PLUGIN_PATH    = $PLUGIN_PATH"
+log_info "SAMPLE_PROJECT = $SAMPLE_PROJECT"
+log_info "OUTPUT_DIR     = $OUTPUT_DIR"
+log_info "DISPLAY        = $DISPLAY"
+log_info "TIMEOUT        = ${TIMEOUT_SECONDS}s"
+log_info "PWD            = $(pwd)"
+
+# ---- 磁盘和内存 ----
+log_step "System resources at start"
+df -h / /opt /tmp 2>/dev/null || true
+log_info "Memory: $(free -m 2>/dev/null | grep Mem || true)"
+
+# ---- 检查关键路径 ----
+log_step "Checking key paths"
+for p in "$IDEA_HOME" "$IDEA_HOME/bin" "$SANDBOX_DIR" "$PLUGIN_PATH" "$SAMPLE_PROJECT"; do
+    if [ -e "$p" ]; then
+        log_info "EXISTS: $p"
+        if [ -d "$p" ]; then
+            log_info "  $(find "$p" -maxdepth 1 -type f | wc -l) files, $(find "$p" -maxdepth 1 -type d | wc -l) dirs"
+        fi
+    else
+        log_warn "MISSING: $p"
+    fi
+done
+
+# ---- 检查 sample-project 结构 ----
+if [ -d "$SAMPLE_PROJECT" ]; then
+    log_info "Sample project modules:"
+    ls -la "$SAMPLE_PROJECT/"
+    log_info "Sample project pom.xml:"
+    head -20 "$SAMPLE_PROJECT/pom.xml" 2>/dev/null || log_warn "No pom.xml found"
+fi
 
 # ================================================================
 # Create the CI test runner plugin
-#
-# Strategy: copy all .kt files from concurrency-analyzer into the
-# ci-test-runner directory so they share the same LivePlugin
-# classloader. Then create a plugin.kts that directly instantiates
-# the analyzers and saves results to files, WITHOUT showing any
-# dialogs (which would block in headless CI).
 # ================================================================
+log_step "Creating CI test runner plugin"
 TEST_PLUGIN_DIR="$SANDBOX_DIR/config/live-plugins/ci-test-runner"
 rm -rf "$TEST_PLUGIN_DIR"
 mkdir -p "$TEST_PLUGIN_DIR"
 
-# Copy all .kt files from concurrency-analyzer into the test plugin
-# This ensures ci-test-runner can reference ConcurrencyAnalyzer, models, etc.
-echo "Copying concurrency-analyzer .kt files into ci-test-runner..."
-cp "$PLUGIN_PATH"/*.kt "$TEST_PLUGIN_DIR/"
-echo "Copied files:"
-ls -la "$TEST_PLUGIN_DIR/"
+log_info "Copying .kt files from $PLUGIN_PATH to ci-test-runner..."
+if [ -d "$PLUGIN_PATH" ]; then
+    KTFILES=$(find "$PLUGIN_PATH" -maxdepth 1 -name "*.kt" | wc -l)
+    log_info "Found $KTFILES .kt files to copy"
+    cp "$PLUGIN_PATH"/*.kt "$TEST_PLUGIN_DIR/"
+    log_info "Copied files:"
+    ls -la "$TEST_PLUGIN_DIR/"
+else
+    log_error "Plugin path not found: $PLUGIN_PATH"
+    exit 1
+fi
+
+log_info "Creating plugin.kts for CI test runner..."
 
 # Create the test plugin.kts that runs analysis headlessly
 cat > "$TEST_PLUGIN_DIR/plugin.kts" << 'TEST_PLUGIN_EOF'
@@ -55,6 +97,9 @@ val OUTPUT_DIR = System.getenv("OUTPUT_DIR") ?: "./test-results"
 LOG.info("[CI-TEST] ========================================")
 LOG.info("[CI-TEST] CI Test Runner plugin loaded")
 LOG.info("[CI-TEST] OUTPUT_DIR = $OUTPUT_DIR")
+LOG.info("[CI-TEST] java.version = ${System.getProperty("java.version")}")
+LOG.info("[CI-TEST] java.home = ${System.getProperty("java.home")}")
+LOG.info("[CI-TEST] os.name = ${System.getProperty("os.name")}")
 LOG.info("[CI-TEST] ========================================")
 
 fun findOpenProject(): Project? {
@@ -159,6 +204,8 @@ fun saveResultsToFiles(result: AnalysisResult) {
 
 fun runHeadlessAnalysis(project: Project) {
     LOG.info("[CI-TEST] Running headless concurrency analysis...")
+    LOG.info("[CI-TEST] Project: ${project.name}, basePath: ${project.basePath}")
+    LOG.info("[CI-TEST] Project modules: ${com.intellij.openapi.module.ModuleManager.getInstance(project).modules.size}")
 
     ProgressManager.getInstance().run(object : Task.Backgroundable(project, "CI Concurrency Analysis", true) {
         override fun run(indicator: ProgressIndicator) {
@@ -167,9 +214,13 @@ fun runHeadlessAnalysis(project: Project) {
                 LOG.info("[CI-TEST] Creating ConcurrencyAnalyzer...")
 
                 val analyzer = ConcurrencyAnalyzer(project, indicator)
-                val result = analyzer.analyze()
+                LOG.info("[CI-TEST] ConcurrencyAnalyzer created, starting analyze()...")
 
-                LOG.info("[CI-TEST] Analysis complete!")
+                val startTime = System.currentTimeMillis()
+                val result = analyzer.analyze()
+                val elapsed = System.currentTimeMillis() - startTime
+
+                LOG.info("[CI-TEST] Analysis complete! (took ${elapsed}ms)")
                 LOG.info("[CI-TEST] Modules: ${result.modules.size}")
                 LOG.info("[CI-TEST] Entry points: ${result.entryPoints.size}")
                 LOG.info("[CI-TEST] DB calls: ${result.dbCalls.size}")
@@ -217,6 +268,7 @@ fun runHeadlessAnalysis(project: Project) {
 }
 
 // Entry point: wait for project, then run analysis
+LOG.info("[CI-TEST] Scheduling project wait on pooled thread...")
 ApplicationManager.getApplication().executeOnPooledThread {
     try {
         LOG.info("[CI-TEST] Waiting for project to open...")
@@ -225,6 +277,9 @@ ApplicationManager.getApplication().executeOnPooledThread {
         while (project == null && attempts < 60) {
             project = findOpenProject()
             if (project == null) {
+                if (attempts % 10 == 0) {
+                    LOG.info("[CI-TEST]   Still waiting for project... (attempt ${attempts}/60)")
+                }
                 Thread.sleep(1000)
                 attempts++
             }
@@ -232,6 +287,10 @@ ApplicationManager.getApplication().executeOnPooledThread {
 
         if (project == null) {
             LOG.error("[CI-TEST] No project opened after 60s")
+            LOG.info("[CI-TEST] ProjectManager open projects: ${ProjectManager.getInstance().openProjects.size}")
+            ProjectManager.getInstance().openProjects.forEach { p ->
+                LOG.info("[CI-TEST]   Open project: ${p.name} @ ${p.basePath}")
+            }
             writeResult("ERROR", "No project opened within timeout")
             ApplicationManager.getApplication().invokeLater {
                 Runtime.getRuntime().halt(1)
@@ -260,14 +319,29 @@ ApplicationManager.getApplication().executeOnPooledThread {
 }
 TEST_PLUGIN_EOF
 
+log_info "plugin.kts created ($(wc -c < "$TEST_PLUGIN_DIR/plugin.kts") bytes)"
+
+# ---- 验证 ci-test-runner 部署 ----
+log_step "Verifying ci-test-runner deployment"
+log_info "ci-test-runner files:"
+ls -la "$TEST_PLUGIN_DIR/"
+log_info "Total .kt files in ci-test-runner: $(find "$TEST_PLUGIN_DIR" -name "*.kt" | wc -l)"
+
 LOG_FILE="$SANDBOX_DIR/log/idea.log"
 mkdir -p "$(dirname "$LOG_FILE")"
 
-echo "Starting IDEA with sample project for integration test..."
+log_step "Starting IDEA with sample project"
+log_info "Sample project: $SAMPLE_PROJECT"
 
 IDEA_BIN="$IDEA_HOME/bin/idea.sh"
 if [ ! -f "$IDEA_BIN" ]; then
     IDEA_BIN="$IDEA_HOME/bin/idea"
+fi
+
+if [ ! -f "$IDEA_BIN" ]; then
+    log_error "IDEA binary not found at $IDEA_HOME/bin/"
+    ls -la "$IDEA_HOME/bin/" 2>/dev/null || true
+    exit 1
 fi
 
 export DISPLAY
@@ -275,10 +349,29 @@ export OUTPUT_DIR
 
 # Ensure Xvfb is running
 if ! pgrep -x Xvfb > /dev/null 2>&1; then
-    echo "Starting Xvfb..."
+    log_info "Starting Xvfb..."
     Xvfb "$DISPLAY" -screen 0 1920x1080x24 -ac +extension RANDR &
     sleep 2
+    if pgrep -x Xvfb > /dev/null 2>&1; then
+        log_info "Xvfb started"
+    else
+        log_error "Xvfb failed to start"
+        exit 1
+    fi
+else
+    log_info "Xvfb already running"
 fi
+
+# ---- Dump IDEA command line ----
+log_info "IDEA command line:"
+echo "  $IDEA_BIN \"$SAMPLE_PROJECT\" \\"
+echo "    -Didea.config.path=$SANDBOX_DIR/config \\"
+echo "    -Didea.system.path=$SANDBOX_DIR/system \\"
+echo "    -Didea.plugins.path=$SANDBOX_DIR/plugins \\"
+echo "    -Didea.log.path=$SANDBOX_DIR/log \\"
+echo "    -Djava.awt.headless=false \\"
+echo "    -Didea.trust.all.projects=true \\"
+echo "    -Dliveplugin.runAllPluginsOnStartup=true"
 
 START_TIME=$(date +%s)
 
@@ -295,29 +388,49 @@ START_TIME=$(date +%s)
     > /tmp/idea-integration-stdout.log 2>&1 &
 
 IDEA_PID=$!
-echo "IDEA started with PID: $IDEA_PID"
+log_info "IDEA started with PID: $IDEA_PID"
 
-echo "Waiting for analysis to complete..."
+# ---- 确认进程存活 ----
+sleep 2
+if kill -0 "$IDEA_PID" 2>/dev/null; then
+    log_info "IDEA process confirmed alive (PID $IDEA_PID)"
+else
+    log_error "IDEA process died immediately!"
+    log_info "Stdout dump:"
+    cat /tmp/idea-integration-stdout.log 2>/dev/null || log_info "(stdout empty)"
+    exit 1
+fi
+
+log_info "Waiting for analysis to complete..."
 SUCCESS=false
 ERROR_OCCURRED=false
 RESULT_FILE="$OUTPUT_DIR/test-result.txt"
+LAST_LOG_CHECK=$(date +%s)
 
 while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
+    ELAPSED=$(( $(date +%s) - START_TIME ))
+
     # Check if IDEA process died
     if ! kill -0 "$IDEA_PID" 2>/dev/null; then
-        echo "IDEA process exited (PID $IDEA_PID)"
+        log_info "IDEA process exited (PID $IDEA_PID) at ${ELAPSED}s"
         wait "$IDEA_PID" 2>/dev/null || true
+        IDEA_EXIT_CODE=$?
+        log_info "IDEA exit code: $IDEA_EXIT_CODE"
+
         if [ -f "$RESULT_FILE" ]; then
             RESULT_STATUS=$(head -1 "$RESULT_FILE" | sed 's/STATUS: //')
+            log_info "Result file status: $RESULT_STATUS"
             if [ "$RESULT_STATUS" = "SUCCESS" ]; then
-                echo "Integration test passed (IDEA exited normally after success)"
+                log_info "Integration test passed (IDEA exited normally after success)"
                 SUCCESS=true
             else
-                echo "Integration test failed (IDEA exited with error)"
+                log_info "Integration test failed (IDEA exited with error)"
                 ERROR_OCCURRED=true
             fi
         else
-            echo "IDEA exited without producing result file"
+            log_info "IDEA exited without producing result file"
+            log_info "Checking for partial results..."
+            ls -la "$OUTPUT_DIR/" 2>/dev/null || log_info "(output dir empty)"
             ERROR_OCCURRED=true
         fi
         break
@@ -326,28 +439,37 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
     if [ -f "$RESULT_FILE" ]; then
         RESULT_STATUS=$(head -1 "$RESULT_FILE" | sed 's/STATUS: //')
         if [ "$RESULT_STATUS" = "SUCCESS" ]; then
-            echo "Integration test passed!"
+            log_info "Integration test passed! (${ELAPSED}s)"
             SUCCESS=true
             break
         elif [ "$RESULT_STATUS" = "ERROR" ]; then
-            echo "Integration test failed!"
+            log_info "Integration test failed! (${ELAPSED}s)"
             ERROR_OCCURRED=true
             break
         fi
     fi
 
-    ELAPSED=$(( $(date +%s) - START_TIME ))
-    if [ $(( ELAPSED % 15 )) -eq 0 ]; then
-        echo "  ... still running (${ELAPSED}s elapsed)"
+    # ---- 定期状态输出 ----
+    if [ $(( ELAPSED % 15 )) -eq 0 ] && [ $(( ELAPSED - LAST_LOG_CHECK )) -ge 15 ]; then
+        LAST_LOG_CHECK=$ELAPSED
+        log_info "  ... still running (${ELAPSED}s elapsed, PID=$IDEA_PID)"
         if [ -f "$LOG_FILE" ]; then
+            log_info "  Log file: $(wc -c < "$LOG_FILE") bytes, $(wc -l < "$LOG_FILE") lines"
             RECENT=$(tail -5 "$LOG_FILE" | grep "\[CI-TEST\]" || true)
             if [ -n "$RECENT" ]; then
-                echo "  Latest CI log: $RECENT"
+                log_info "  Latest CI log: $RECENT"
             fi
+        fi
+        # 进程资源
+        if ps -p "$IDEA_PID" -o pid,rss,vsz,pcpu,comm 2>/dev/null | tail -1; then
+            true
         fi
     fi
     sleep 3
 done
+
+# ---- 诊断输出 ----
+log_step "Diagnostic output"
 
 echo ""
 echo "=== Test Result ==="
@@ -361,18 +483,40 @@ echo ""
 echo "=== Analysis Summary ==="
 if [ -f "$OUTPUT_DIR/analysis-summary.json" ]; then
     cat "$OUTPUT_DIR/analysis-summary.json"
+else
+    echo "No analysis summary found"
 fi
 
 echo ""
 echo "=== IDEA log (last 200 lines) ==="
 if [ -f "$LOG_FILE" ]; then
+    log_info "Log file: $(wc -c < "$LOG_FILE") bytes, $(wc -l < "$LOG_FILE") lines"
     tail -200 "$LOG_FILE"
+else
+    log_warn "Log file not found: $LOG_FILE"
+fi
+
+echo ""
+echo "=== CI-TEST log entries ==="
+if [ -f "$LOG_FILE" ]; then
+    grep "\[CI-TEST\]" "$LOG_FILE" 2>/dev/null | head -50 || echo "(no CI-TEST entries found)"
 fi
 
 echo ""
 echo "=== IDEA stdout (last 40 lines) ==="
 if [ -f /tmp/idea-integration-stdout.log ]; then
     tail -40 /tmp/idea-integration-stdout.log
+else
+    log_info "(stdout log not found)"
+fi
+
+echo ""
+echo "=== Plugin/error entries in log ==="
+if [ -f "$LOG_FILE" ]; then
+    echo "--- Plugin errors ---"
+    grep -i "plugin.*error\|cannot load.*plugin\|plugin.*fail\|plugin.*not found" "$LOG_FILE" 2>/dev/null | head -20 || echo "(none)"
+    echo "--- Fatal errors ---"
+    grep -i "Fatal\|Exception\|Error" "$LOG_FILE" 2>/dev/null | head -20 || echo "(none)"
 fi
 
 echo ""
@@ -380,11 +524,17 @@ echo "=== Output files ==="
 ls -la "$OUTPUT_DIR/" 2>/dev/null || echo "No output directory"
 
 echo ""
+echo "=== System resources at end ==="
+df -h / /opt /tmp 2>/dev/null || true
+log_info "Memory: $(free -m 2>/dev/null | grep Mem || true)"
+
+echo ""
 echo "=== Cleanup ==="
 kill $IDEA_PID 2>/dev/null || true
 sleep 2
 pkill -f "idea" 2>/dev/null || true
 sleep 2
+log_info "Cleanup complete"
 
 if [ "$SUCCESS" = true ]; then
     echo "Integration test PASSED"
