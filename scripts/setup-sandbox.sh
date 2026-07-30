@@ -181,12 +181,12 @@ log_step "Disabling non-essential plugins"
 mkdir -p "$SANDBOX_DIR/config"
 cat > "$SANDBOX_DIR/config/disabled_plugins.txt" << 'EOF'
 # Disable plugins that are not needed for CI testing to speed up startup
+# NOTE: Kotlin is REQUIRED by LivePlugin to compile .kts plugin scripts
+#       Maven is REQUIRED to import the sample-project for integration tests
 org.jetbrains.plugins.github
 org.jetbrains.plugins.gitlab
 com.intellij.tasks
-org.jetbrains.idea.maven
 org.jetbrains.plugins.gradle
-org.jetbrains.kotlin
 EOF
 log_dump_file "disabled_plugins.txt" "$SANDBOX_DIR/config/disabled_plugins.txt"
 
