@@ -176,6 +176,8 @@ START_TIME=$(date +%s)
     -Didea.log.path="$SANDBOX_DIR/log" \
     -Djava.awt.headless=false \
     -Didea.trust.disabled=true \
+    -Didea.headless.environment=true \
+    -Didea.suppress.statistics.report=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
     -Didea.ProcessCanceledException=disabled \
     > /tmp/idea-stdout.log 2>&1 &
@@ -247,6 +249,16 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
             log_error "FATAL: IDEA reported a fatal error"
             log_info "Fatal error context:"
             grep -i -A2 -B2 "Fatal error\|OutOfMemory\|StackOverflow\|Start Failed\|Corrupted\|cannot start" "$LOG_FILE" 2>/dev/null | head -20 || true
+            FATAL_ERROR=true
+            break
+        fi
+
+        # Check if Kotlin is disabled (this would prevent LivePlugin from loading)
+        if grep -qi "Kotlin.*disabled\|Disabled plugins.*Kotlin" "$LOG_FILE" 2>/dev/null; then
+            log_error "FATAL: Kotlin plugin appears to be disabled in IDEA log"
+            log_info "This prevents LivePlugin from loading."
+            log_info "Disabled plugins line:"
+            grep -i "Disabled plugins" "$LOG_FILE" 2>/dev/null | head -3 || true
             FATAL_ERROR=true
             break
         fi
