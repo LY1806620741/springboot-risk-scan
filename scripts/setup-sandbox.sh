@@ -190,6 +190,51 @@ org.jetbrains.plugins.gradle
 EOF
 log_dump_file "disabled_plugins.txt" "$SANDBOX_DIR/config/disabled_plugins.txt"
 
+# ============================================================
+# CRITICAL: Ensure Kotlin is NOT disabled from any source.
+# IDEA may auto-disable plugins from previous runs or from the
+# default config directory (~/.config/JetBrains). We explicitly
+# clean all possible sources of disabled plugins.
+# ============================================================
+log_step "Ensuring Kotlin plugin is NOT disabled"
+# Remove any Kotlin-related entries from disabled_plugins.txt
+sed -i '/org\.jetbrains\.kotlin/d' "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null || true
+# Remove any auto-disabled plugins in the system directory
+rm -f "$SANDBOX_DIR/system/disabled_plugins.txt" 2>/dev/null || true
+# Clean any default IDEA config that might have auto-disabled plugins
+rm -rf /root/.config/JetBrains 2>/dev/null || true
+rm -rf /root/.java/.userPrefs 2>/dev/null || true
+# Verify
+log_info "Final disabled_plugins.txt content:"
+cat "$SANDBOX_DIR/config/disabled_plugins.txt"
+if grep -qi "kotlin" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null; then
+    log_error "Kotlin is still in disabled_plugins.txt!"
+    exit 1
+else
+    log_info "OK: Kotlin is NOT in disabled_plugins.txt"
+fi
+
+# ============================================================
+# Trust project directories to avoid "Trust Project" dialog blocking CI
+# NOTE: IntelliJ IDEA does NOT have a "trustAllProjects" option.
+# We must list specific paths. The -Didea.trust.disabled=true JVM arg
+# is also passed at runtime as a fallback.
+# ============================================================
+log_step "Writing trusted-paths.xml"
+cat > "$SANDBOX_DIR/config/options/trusted-paths.xml" << 'EOF'
+<application>
+  <component name="TrustedProjects">
+    <option name="trustedProjects">
+      <set>
+        <option value="/workspace" />
+        <option value="/workspace/sample-project" />
+      </set>
+    </option>
+  </component>
+</application>
+EOF
+log_dump_file "trusted-paths.xml" "$SANDBOX_DIR/config/options/trusted-paths.xml"
+
 # ---- 磁盘空间后诊断 ----
 log_step "Disk space after setup"
 df -h / /opt /tmp 2>/dev/null || true

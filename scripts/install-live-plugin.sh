@@ -23,16 +23,7 @@ install_from_marketplace() {
     local marketplace_url="https://plugins.jetbrains.com/api/plugins/7282/updates?size=5"
     local update_ids
     update_ids=$(curl -s --connect-timeout 15 --max-time 30 "$marketplace_url" 2>/dev/null | \
-        python3 -c "
-import sys, json
-try:
-    data = json.load(sys.stdin)
-    if isinstance(data, list):
-        for item in data:
-            print(item.get('id', ''))
-except:
-    pass
-" 2>/dev/null)
+        jq -r '.[]?.id // empty' 2>/dev/null)
 
     if [ -z "$update_ids" ]; then
         echo "Marketplace API returned no updates"
@@ -63,18 +54,7 @@ install_from_github() {
     local release_url="https://api.github.com/repos/dkandalov/live-plugin/releases/latest"
     local download_url
     download_url=$(curl -s --connect-timeout 15 --max-time 30 "$release_url" 2>/dev/null | \
-        python3 -c "
-import sys, json
-try:
-    data = json.load(sys.stdin)
-    for asset in data.get('assets', []):
-        name = asset.get('name', '')
-        if name.endswith('.zip'):
-            print(asset.get('browser_download_url', ''))
-            break
-except:
-    pass
-" 2>/dev/null)
+        jq -r '.assets[]? | select(.name? | endswith(".zip")) | .browser_download_url // empty' 2>/dev/null | head -1)
 
     if [ -z "$download_url" ]; then
         echo "Could not find download URL from GitHub releases"
