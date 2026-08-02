@@ -8,7 +8,7 @@ on:
       idea_version:
         description: 'IntelliJ IDEA version'
         required: false
-        default: '2024.1.4'
+        default: '2026.2.0.1'
       force_rebuild:
         description: 'Force rebuild (bypass cache)'
         type: boolean
@@ -35,7 +35,7 @@ jobs:
       - name: Set IDEA version
         id: vars
         run: |
-          IDEA_VERSION="${{ github.event.inputs.idea_version || '2024.1.4' }}"
+          IDEA_VERSION="${{ github.event.inputs.idea_version || '2026.2.0.1' }}"
           echo "idea_version=$IDEA_VERSION" >> $GITHUB_OUTPUT
           echo "Building image with IDEA $IDEA_VERSION"
 

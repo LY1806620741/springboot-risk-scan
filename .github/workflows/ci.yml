@@ -155,9 +155,9 @@ jobs:
           push: true
           tags: |
             ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
-            ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:idea-2024.1.4
+            ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:idea-2026.2.0.1
           build-args: |
-            IDEA_VERSION=2024.1.4
+            IDEA_VERSION=2026.2.0.1
           cache-from: type=gha
           cache-to: type=gha,mode=max
           timeout: 7200
