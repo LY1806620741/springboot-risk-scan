@@ -2,8 +2,7 @@
 # 用于 Live Plugin CI 沙箱测试环境
 FROM ubuntu:22.04
 
-ARG IDEA_VERSION=2024.1.4
-ARG IDEA_TYPE=IC
+ARG IDEA_VERSION=2026.2.0.1
 ARG JAVA_VERSION=17
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -33,7 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # 下载并解压 IntelliJ IDEA Community Edition
 RUN mkdir -p ${IDEA_HOME} \
-    && IDEA_URL="https://download.jetbrains.com/idea/idea${IDEA_TYPE}-${IDEA_VERSION}.tar.gz" \
+    && IDEA_URL="https://download.jetbrains.com/idea/idea-${IDEA_VERSION}.tar.gz" \
     && echo "Downloading IDEA from: ${IDEA_URL}" \
     && curl -L --retry 5 --retry-delay 10 --connect-timeout 30 -o /tmp/idea.tar.gz "${IDEA_URL}" \
     && tar xzf /tmp/idea.tar.gz -C ${IDEA_HOME} --strip-components=1 \
