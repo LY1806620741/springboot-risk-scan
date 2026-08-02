@@ -13,6 +13,8 @@ ENV DISPLAY=:99
 # 安装基础依赖 + Xvfb + JDK + jq（用于脚本 JSON 解析）
 RUN apt-get update && apt-get install -y --no-install-recommends \
         xvfb \
+        psmisc \
+        procps \
         libxtst6 \
         libxrender1 \
         libxi6 \
