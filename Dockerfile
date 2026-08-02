@@ -31,13 +31,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 下载并解压 IntelliJ IDEA Community Edition
+# 注意：必须使用 ideaIC- 前缀明确下载 Community 版，idea- 前缀可能下载 Ultimate 版
 RUN mkdir -p ${IDEA_HOME} \
-    && IDEA_URL="https://download.jetbrains.com/idea/idea-${IDEA_VERSION}.tar.gz" \
-    && echo "Downloading IDEA from: ${IDEA_URL}" \
+    && IDEA_URL="https://download.jetbrains.com/idea/ideaIC-${IDEA_VERSION}.tar.gz" \
+    && echo "Downloading IDEA Community from: ${IDEA_URL}" \
     && curl -L --retry 5 --retry-delay 10 --connect-timeout 30 -o /tmp/idea.tar.gz "${IDEA_URL}" \
     && tar xzf /tmp/idea.tar.gz -C ${IDEA_HOME} --strip-components=1 \
     && rm -f /tmp/idea.tar.gz \
-    && echo "IDEA installed at ${IDEA_HOME}"
+    && echo "IDEA installed at ${IDEA_HOME}" \
+    && echo "IDEA build: $(cat ${IDEA_HOME}/build.txt 2>/dev/null || echo 'unknown')"
 
 # 安装 LivePlugin
 # 策略：优先从 GitHub Releases 下载（不依赖 Marketplace API），失败则回退到 Marketplace
