@@ -30,12 +30,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         jq \
     && rm -rf /var/lib/apt/lists/*
 
-# 下载并解压 IntelliJ IDEA Community Edition
-# 注意：必须使用 ideaIC- 前缀明确下载 Community 版，idea- 前缀可能下载 Ultimate 版
+# 下载并解压 IntelliJ IDEA
+# 注意：IDEA 2026.2+ 为统一产品，不再分 Community/Ultimate，使用 idea- 前缀下载
+# ideaIC- 前缀仅适用于旧版本（2026.1 及更早），2026.2+ 不存在 ideaIC- 包
 RUN mkdir -p ${IDEA_HOME} \
-    && IDEA_URL="https://download.jetbrains.com/idea/ideaIC-${IDEA_VERSION}.tar.gz" \
-    && echo "Downloading IDEA Community from: ${IDEA_URL}" \
-    && curl -L --retry 5 --retry-delay 10 --connect-timeout 30 -o /tmp/idea.tar.gz "${IDEA_URL}" \
+    && IDEA_URL="https://download.jetbrains.com/idea/idea-${IDEA_VERSION}.tar.gz" \
+    && echo "Downloading IDEA from: ${IDEA_URL}" \
+    && curl -fL --retry 5 --retry-delay 10 --connect-timeout 30 -o /tmp/idea.tar.gz "${IDEA_URL}" \
     && tar xzf /tmp/idea.tar.gz -C ${IDEA_HOME} --strip-components=1 \
     && rm -f /tmp/idea.tar.gz \
     && echo "IDEA installed at ${IDEA_HOME}" \
