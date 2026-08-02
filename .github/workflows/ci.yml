@@ -1,18 +1,18 @@
 name: Live Plugin CI
-
+ 
 on:
   push:
     branches: [ main, dev, 'dev/trae', 'feature/*' ]
   pull_request:
     branches: [ main, dev, 'dev/trae' ]
   workflow_dispatch:
-
+ 
 env:
   IDEA_HOME: /opt/idea
   SANDBOX_DIR: /opt/idea-sandbox
   DISPLAY: :99
   GHCR_IMAGE: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox
-
+ 
 jobs:
   # =========================================================================
   # Job 1: 纯 Java 分析核心的单元测试
@@ -26,13 +26,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
+ 
       - name: Set up JDK 11
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '11'
-
+ 
       - name: "[DIAG] Environment info"
         run: |
           echo "=== System Info ==="
@@ -53,14 +53,14 @@ jobs:
           echo ""
           echo "=== Workspace ==="
           ls -la
-
+ 
       - name: Run risk-scan-core tests (offline / no Maven plugins required)
         run: bash scripts/run-tests-offline.sh --clean
-
+ 
       - name: Also verify Maven build (offline profile, best-effort)
         run: mvn -B -ntp -P offline test
         continue-on-error: true
-
+ 
       - name: "[DIAG] Test results summary"
         if: always()
         run: |
@@ -69,7 +69,7 @@ jobs:
           echo ""
           echo "=== Disk after tests ==="
           df -h
-
+ 
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -77,7 +77,7 @@ jobs:
           name: core-test-results
           path: |
             risk-scan-core/target/
-
+ 
   # =========================================================================
   # Job 2: 检查沙箱镜像是否存在，不存在则自动构建
   # 使用 Dockerfile 内容哈希作为标签，Dockerfile 变更时自动触发重建
@@ -106,10 +106,10 @@ jobs:
           echo ""
           echo "=== Memory ==="
           free -m
-
+ 
       - name: Checkout
         uses: actions/checkout@v4
-
+ 
       - name: Compute image tag from Dockerfile hash
         id: vars
         run: |
@@ -121,17 +121,17 @@ jobs:
           echo "image_tag=$IMAGE_TAG" >> $GITHUB_OUTPUT
           echo "Computed image tag: $IMAGE_TAG"
           echo "Dockerfile hash: $DOCKERFILE_HASH"
-
+ 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-
+ 
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
+ 
       - name: Check if image exists in GHCR
         id: check
         run: |
@@ -147,7 +147,7 @@ jobs:
             echo "exists=false" >> $GITHUB_OUTPUT
             echo "Image not found, will build: $HASHED_IMAGE"
           fi
-
+ 
       - name: "[DIAG] Pre-build state"
         if: steps.check.outputs.exists != 'true'
         run: |
@@ -159,7 +159,7 @@ jobs:
           echo ""
           echo "=== Docker Buildx ==="
           docker buildx ls 2>/dev/null || true
-
+ 
       - name: Build and push image
         if: steps.check.outputs.exists != 'true'
         uses: docker/build-push-action@v6
@@ -175,7 +175,7 @@ jobs:
             IDEA_VERSION=${{ steps.vars.outputs.idea_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
+ 
       - name: Verify image pushed
         if: steps.check.outputs.exists != 'true'
         run: |
@@ -188,7 +188,7 @@ jobs:
             echo "Failed to push image to $IMAGE"
             exit 1
           fi
-
+ 
       - name: "[DIAG] Post-build state"
         if: steps.check.outputs.exists != 'true'
         run: |
@@ -197,7 +197,7 @@ jobs:
           echo ""
           echo "=== Docker images ==="
           docker images 2>/dev/null | head -20 || true
-
+ 
   # =========================================================================
   # Job 3: 在 IDEA 沙箱中验证 LivePlugin 和 concurrency-analyzer
   # =========================================================================
@@ -215,13 +215,13 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
       options: --shm-size=2g
-
+ 
     timeout-minutes: 60
-
+ 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
+ 
       - name: "[DIAG] Container environment"
         run: |
           echo "=============================================="
@@ -267,7 +267,7 @@ jobs:
           echo ""
           echo "=== Scripts ==="
           ls -la scripts/ 2>/dev/null || echo "scripts/ not found"
-
+ 
       - name: Verify sandbox environment
         run: |
           echo "=== Sandbox Environment ==="
@@ -283,9 +283,12 @@ jobs:
             echo "  LivePlugin NOT installed!"
           fi
           echo "Xvfb:"
-          which Xvfb || echo "Xvfb not found!"
-          echo "Xvfb version:"
-          Xvfb -version 2>&1 || true
+          if which Xvfb >/dev/null 2>&1; then
+            echo "Xvfb found at: $(which Xvfb)"
+            Xvfb -help 2>&1 | head -20 || true
+          else
+            echo "Xvfb not installed"
+          fi
           echo "Python3:"
           which python3 || echo "python3 not found!"
           echo "Sandbox dir:"
@@ -293,7 +296,7 @@ jobs:
           echo ""
           echo "=== All IDEA plugins ==="
           ls -la ${IDEA_HOME}/plugins/ 2>/dev/null | head -50 || echo "No plugins dir"
-
+ 
       - name: Check IDEA/LivePlugin version compatibility
         run: |
           echo "=== Version Compatibility Check ==="
@@ -307,7 +310,7 @@ jobs:
           # 提取 build 号前三位数字作为主版本比较 (241, 261, 262 ...)
           IDEA_BUILD_NUM=$(echo "$IDEA_BUILD" | grep -oE '[0-9]{3}' | head -1)
           echo "IDEA build number: $IDEA_BUILD_NUM"
-
+ 
           # 从 LivePlugin 的 plugin.xml 中提取 since-build
           SINCE_BUILD=""
           # 尝试从文件系统找 plugin.xml
@@ -323,7 +326,7 @@ jobs:
               SINCE_BUILD=$(unzip -p "$LP_JAR" META-INF/plugin.xml 2>/dev/null | grep -oE 'since-build="[0-9]+"' | grep -oE '[0-9]+' | head -1)
             fi
           fi
-
+ 
           if [ -z "$SINCE_BUILD" ]; then
             echo "WARNING: Could not determine LivePlugin since-build, skipping compatibility check"
           else
@@ -344,7 +347,18 @@ jobs:
               echo "OK: IDEA build $IDEA_BUILD_NUM >= LivePlugin since-build $SINCE_BUILD"
             fi
           fi
-
+ 
+      - name: Install Xvfb and utilities
+        run: |
+          # Safety net: ensure Xvfb and process utilities are available
+          # even if the sandbox image is stale or missing them
+          apt-get update -y
+          DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb psmisc procps unzip || true
+          echo "Confirming binaries:"
+          which Xvfb || echo "WARNING: Xvfb still not found after install"
+          which pkill || echo "WARNING: pkill not found"
+          which pgrep || echo "WARNING: pgrep not found"
+ 
       - name: Start Xvfb
         id: xvfb
         run: |
@@ -352,13 +366,17 @@ jobs:
           # Ensure previous Xvfb instances are cleaned up
           pkill Xvfb 2>/dev/null || true
           sleep 1
-          Xvfb :99 -screen 0 1920x1080x24 -ac +extension RANDR &
+          # Start Xvfb and capture output for debugging
+          Xvfb :99 -screen 0 1920x1080x24 -ac +extension RANDR > /tmp/xvfb.log 2>&1 &
           XVFB_PID=$!
           sleep 2
-          if pgrep -x Xvfb > /dev/null 2>&1; then
+          # Use ps -p to check the exact PID we started (more reliable than pgrep)
+          if ps -p "$XVFB_PID" >/dev/null 2>&1; then
             echo "Xvfb started successfully on ${DISPLAY} (PID: $XVFB_PID)"
           else
             echo "ERROR: Xvfb failed to start"
+            echo "==== /tmp/xvfb.log ===="
+            sed -n '1,200p' /tmp/xvfb.log || true
             echo "Checking for Xvfb binary:"
             which Xvfb || echo "Xvfb not found"
             echo "Checking /tmp/.X11-unix:"
@@ -368,7 +386,7 @@ jobs:
           echo "xvfb_pid=$XVFB_PID" >> $GITHUB_OUTPUT
           echo "Xvfb process list:"
           ps aux | grep -i xvfb | grep -v grep || true
-
+ 
       - name: Configure IDEA sandbox and install plugin
         id: setup
         run: bash scripts/setup-sandbox.sh
@@ -377,7 +395,7 @@ jobs:
           SANDBOX_DIR: ${{ env.SANDBOX_DIR }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
-
+ 
       - name: "[DIAG] Sandbox setup verification"
         run: |
           echo "=== Sandbox structure ==="
@@ -394,7 +412,7 @@ jobs:
           echo ""
           echo "=== Memory ==="
           free -m
-
+ 
       - name: Run plugin load test (headless startup)
         id: headless-test
         run: bash scripts/run-headless-test.sh
@@ -404,7 +422,7 @@ jobs:
           DISPLAY: ${{ env.DISPLAY }}
           PLUGIN_PATH: ${{ github.workspace }}/concurrency-analyzer
         timeout-minutes: 10
-
+ 
       - name: "[DIAG] Post-headless-test state"
         if: always()
         run: |
@@ -422,7 +440,7 @@ jobs:
           echo ""
           echo "=== Disk ==="
           df -h
-
+ 
       - name: Run integration test - analyze sample project
         id: integration-test
         run: bash scripts/run-integration-test.sh
@@ -434,7 +452,7 @@ jobs:
           SAMPLE_PROJECT: ${{ github.workspace }}/sample-project
           OUTPUT_DIR: ${{ github.workspace }}/test-results
         timeout-minutes: 20
-
+ 
       - name: "[DIAG] Post-integration-test state"
         if: always()
         run: |
@@ -455,14 +473,14 @@ jobs:
           echo ""
           echo "=== Disk ==="
           df -h
-
+ 
       - name: Verify analysis results
         id: verify-results
         run: bash scripts/verify-results.sh
         env:
           OUTPUT_DIR: ${{ github.workspace }}/test-results
         continue-on-error: true
-
+ 
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -473,7 +491,7 @@ jobs:
             /opt/idea-sandbox/log/
             /tmp/idea-*.log
             /opt/idea-sandbox/config/live-plugins/
-
+ 
       - name: "[DIAG] Final cleanup state"
         if: always()
         run: |
@@ -485,7 +503,7 @@ jobs:
           echo ""
           echo "=== Final memory ==="
           free -m
-
+ 
       - name: IDEA process cleanup
         if: always()
         run: |
