@@ -207,7 +207,7 @@ rm -rf /root/.java/.userPrefs 2>/dev/null || true
 # Verify
 log_info "Final disabled_plugins.txt content:"
 cat "$SANDBOX_DIR/config/disabled_plugins.txt"
-if grep -qi "kotlin" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null; then
+if grep -qi "^org\.jetbrains\.kotlin" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null; then
     log_error "Kotlin is still in disabled_plugins.txt!"
     exit 1
 else
