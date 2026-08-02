@@ -11,7 +11,7 @@ env:
   IDEA_HOME: /opt/idea
   SANDBOX_DIR: /opt/idea-sandbox
   DISPLAY: :99
-  GHCR_IMAGE: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
+  GHCR_IMAGE: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox
 
 jobs:
   # =========================================================================
@@ -163,6 +163,7 @@ jobs:
       - name: Build and push image
         if: steps.check.outputs.exists != 'true'
         uses: docker/build-push-action@v6
+        timeout-minutes: 120
         with:
           context: .
           file: ./Dockerfile
@@ -174,7 +175,6 @@ jobs:
             IDEA_VERSION=${{ steps.vars.outputs.idea_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          timeout: 7200
 
       - name: Verify image pushed
         if: steps.check.outputs.exists != 'true'
