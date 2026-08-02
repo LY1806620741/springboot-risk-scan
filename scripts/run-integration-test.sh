@@ -449,6 +449,35 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
         fi
     fi
 
+    # ---- 早失败检测 1: LivePlugin 版本不兼容 ----
+    # 不兼容时 LivePlugin 不会加载 → plugin.kts 永远不会执行 → 永远超时
+    # 检测到不兼容立即失败，避免空等 600 秒
+    if [ -f "$LOG_FILE" ] && grep -qi "not compatible with the current version of the IDE" "$LOG_FILE" 2>/dev/null; then
+        log_error "FATAL: LivePlugin is NOT compatible with the installed IDEA version (${ELAPSED}s)"
+        log_info "Incompatibility details:"
+        grep -i "not compatible" "$LOG_FILE" 2>/dev/null | head -5 || true
+        log_info "plugin.kts scripts will NOT execute → test can never complete"
+        log_info "Fix: rebuild the sandbox image with a compatible IDEA version"
+        ERROR_OCCURRED=true
+        break
+    fi
+
+    # ---- 早失败检测 2: 90 秒后仍无 [CI-TEST] 日志 ----
+    # LivePlugin 正常加载后，ci-test-runner/plugin.kts 应在 ~60s 内写入 [CI-TEST] 日志
+    # 90 秒后仍无日志说明 LivePlugin 未加载或未在启动时运行插件
+    if [ "$ELAPSED" -ge 90 ] && [ -f "$LOG_FILE" ] && [ -z "${CI_TEST_CHECKED:-}" ]; then
+        if ! grep -q "\[CI-TEST\]" "$LOG_FILE" 2>/dev/null; then
+            log_error "FATAL: No [CI-TEST] log entries after ${ELAPSED}s — plugin.kts never executed"
+            log_info "This means LivePlugin did not load or did not run plugins on startup."
+            log_info "Plugin-related log entries:"
+            grep -i "not compatible\|plugin.*error\|cannot load\|Problems found loading" "$LOG_FILE" 2>/dev/null | head -10 || echo "  (none found)"
+            ERROR_OCCURRED=true
+            break
+        else
+            CI_TEST_CHECKED=1
+        fi
+    fi
+
     # ---- 定期状态输出 ----
     if [ $(( ELAPSED % 15 )) -eq 0 ] && [ $(( ELAPSED - LAST_LOG_CHECK )) -ge 15 ]; then
         LAST_LOG_CHECK=$ELAPSED

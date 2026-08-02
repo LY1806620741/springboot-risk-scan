@@ -227,11 +227,18 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
 
         if [ -f "$LOG_FILE" ]; then
             log_info "Log file size: $(wc -c < "$LOG_FILE") bytes"
-            if grep -qi "LivePlugin" "$LOG_FILE" 2>/dev/null; then
-                log_info "LivePlugin was detected in log before exit"
+            # Check for incompatibility first (the word "LivePlugin" appears in
+            # incompatibility errors, so a plain grep would be a false positive)
+            if grep -qi "not compatible with the current version of the IDE" "$LOG_FILE" 2>/dev/null; then
+                log_error "FATAL: LivePlugin is NOT compatible with the installed IDEA version"
+                grep -i "not compatible" "$LOG_FILE" 2>/dev/null | head -5 || true
+                FATAL_ERROR=true
+            elif grep -qi "Loaded plugins" "$LOG_FILE" 2>/dev/null && \
+                 grep -i "Loaded plugins" "$LOG_FILE" 2>/dev/null | grep -qi "LivePlugin"; then
+                log_info "LivePlugin was detected in loaded plugins list before exit"
                 LIVEPLUGIN_LOADED=true
             else
-                log_info "LivePlugin was NOT detected in log before exit"
+                log_info "LivePlugin was NOT detected in loaded plugins list before exit"
                 log_info "Last 30 lines of log:"
                 tail -30 "$LOG_FILE" || true
                 FATAL_ERROR=true
@@ -263,12 +270,27 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
             break
         fi
 
-        # Check for LivePlugin in the log with broader patterns
-        if grep -qi "LivePlugin" "$LOG_FILE" 2>/dev/null; then
+        # Check for LivePlugin incompatibility (MUST be before the "LivePlugin" grep,
+        # because the incompatibility error message also contains the word "LivePlugin")
+        if grep -qi "not compatible with the current version of the IDE" "$LOG_FILE" 2>/dev/null; then
+            log_error "FATAL: LivePlugin is NOT compatible with the installed IDEA version"
+            log_info "Incompatibility details:"
+            grep -i "not compatible" "$LOG_FILE" 2>/dev/null | head -5 || true
+            log_info "The sandbox image has an IDEA version too old for the installed LivePlugin."
+            log_info "Fix: rebuild the sandbox image (trigger docker-image.yml or update Dockerfile)."
+            FATAL_ERROR=true
+            break
+        fi
+
+        # Check for LivePlugin successful loading
+        # Use "Loaded plugins" list or LivePlugin's own log entries, NOT just the word "LivePlugin"
+        # (the word also appears in incompatibility errors, checked above)
+        if grep -qi "Loaded plugins" "$LOG_FILE" 2>/dev/null && \
+           grep -i "Loaded plugins" "$LOG_FILE" 2>/dev/null | grep -qi "LivePlugin"; then
             LIVEPLUGIN_LOADED=true
-            log_info "LivePlugin detected in idea.log at ${ELAPSED}s"
-            log_info "LivePlugin log lines:"
-            grep -i "LivePlugin" "$LOG_FILE" 2>/dev/null | head -10 || true
+            log_info "LivePlugin detected in loaded plugins list at ${ELAPSED}s"
+            log_info "Loaded plugins line:"
+            grep -i "Loaded plugins" "$LOG_FILE" 2>/dev/null | head -3 || true
             break
         fi
 

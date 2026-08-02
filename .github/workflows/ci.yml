@@ -80,6 +80,7 @@ jobs:
 
   # =========================================================================
   # Job 2: 检查沙箱镜像是否存在，不存在则自动构建
+  # 使用 Dockerfile 内容哈希作为标签，Dockerfile 变更时自动触发重建
   # =========================================================================
   ensure-image:
     name: Ensure Sandbox Image
@@ -90,6 +91,7 @@ jobs:
       packages: write
     outputs:
       image-exists: ${{ steps.check.outputs.exists }}
+      image-tag: ${{ steps.vars.outputs.image_tag }}
     steps:
       - name: "[DIAG] Environment info"
         run: |
@@ -105,6 +107,21 @@ jobs:
           echo "=== Memory ==="
           free -m
 
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compute image tag from Dockerfile hash
+        id: vars
+        run: |
+          IDEA_VERSION="2026.2.0.1"
+          # 哈希 Dockerfile 内容，Dockerfile 变更时哈希变化 → 触发重建
+          DOCKERFILE_HASH=$(sha256sum Dockerfile | cut -c1-12)
+          IMAGE_TAG="idea-${IDEA_VERSION}-${DOCKERFILE_HASH}"
+          echo "idea_version=$IDEA_VERSION" >> $GITHUB_OUTPUT
+          echo "image_tag=$IMAGE_TAG" >> $GITHUB_OUTPUT
+          echo "Computed image tag: $IMAGE_TAG"
+          echo "Dockerfile hash: $DOCKERFILE_HASH"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -118,21 +135,18 @@ jobs:
       - name: Check if image exists in GHCR
         id: check
         run: |
-          IMAGE="${{ env.GHCR_IMAGE }}"
-          echo "Checking for image: $IMAGE"
-          echo "Target image: $IMAGE"
-          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+          # 检查带哈希的标签是否存在；Dockerfile 不变则跳过构建
+          HASHED_IMAGE="${{ env.GHCR_IMAGE }}:${{ steps.vars.outputs.image_tag }}"
+          echo "Checking for image: $HASHED_IMAGE"
+          if docker manifest inspect "$HASHED_IMAGE" >/dev/null 2>&1; then
             echo "exists=true" >> $GITHUB_OUTPUT
-            echo "Image already exists: $IMAGE"
-            docker manifest inspect "$IMAGE" | head -20
+            echo "Image already exists: $HASHED_IMAGE"
+            # 同时确保 :latest 标签指向最新
+            docker manifest inspect "$HASHED_IMAGE" | head -20
           else
             echo "exists=false" >> $GITHUB_OUTPUT
-            echo "Image not found, will build: $IMAGE"
+            echo "Image not found, will build: $HASHED_IMAGE"
           fi
-
-      - name: Checkout
-        if: steps.check.outputs.exists != 'true'
-        uses: actions/checkout@v4
 
       - name: "[DIAG] Pre-build state"
         if: steps.check.outputs.exists != 'true'
@@ -154,10 +168,10 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
-            ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:idea-2026.2.0.1
+            ${{ env.GHCR_IMAGE }}:latest
+            ${{ env.GHCR_IMAGE }}:${{ steps.vars.outputs.image_tag }}
           build-args: |
-            IDEA_VERSION=2026.2.0.1
+            IDEA_VERSION=${{ steps.vars.outputs.idea_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           timeout: 7200
@@ -165,7 +179,7 @@ jobs:
       - name: Verify image pushed
         if: steps.check.outputs.exists != 'true'
         run: |
-          IMAGE="${{ env.GHCR_IMAGE }}"
+          IMAGE="${{ env.GHCR_IMAGE }}:${{ steps.vars.outputs.image_tag }}"
           echo "Verifying image: $IMAGE"
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
             echo "Image successfully pushed to $IMAGE"
@@ -279,6 +293,57 @@ jobs:
           echo ""
           echo "=== All IDEA plugins ==="
           ls -la ${IDEA_HOME}/plugins/ 2>/dev/null | head -50 || echo "No plugins dir"
+
+      - name: Check IDEA/LivePlugin version compatibility
+        run: |
+          echo "=== Version Compatibility Check ==="
+          # 读取 IDEA build 号 (例如 IC-241.18034.62 或 241.18034.62)
+          IDEA_BUILD=$(cat "${IDEA_HOME}/build.txt" 2>/dev/null || echo "")
+          if [ -z "$IDEA_BUILD" ]; then
+            echo "ERROR: Cannot read IDEA build from ${IDEA_HOME}/build.txt"
+            exit 1
+          fi
+          echo "IDEA build: $IDEA_BUILD"
+          # 提取 build 号前三位数字作为主版本比较 (241, 261, 262 ...)
+          IDEA_BUILD_NUM=$(echo "$IDEA_BUILD" | grep -oE '[0-9]{3}' | head -1)
+          echo "IDEA build number: $IDEA_BUILD_NUM"
+
+          # 从 LivePlugin 的 plugin.xml 中提取 since-build
+          SINCE_BUILD=""
+          # 尝试从文件系统找 plugin.xml
+          LP_XML=$(find "${IDEA_HOME}/plugins" -path "*ive*lugin*/META-INF/plugin.xml" 2>/dev/null | head -1)
+          if [ -n "$LP_XML" ]; then
+            echo "Found LivePlugin plugin.xml: $LP_XML"
+            SINCE_BUILD=$(grep -oE 'since-build="[0-9]+"' "$LP_XML" | grep -oE '[0-9]+' | head -1)
+          else
+            # 尝试从 JAR 中提取
+            LP_JAR=$(find "${IDEA_HOME}/plugins" -path "*ive*lugin*" -name "*.jar" 2>/dev/null | head -1)
+            if [ -n "$LP_JAR" ]; then
+              echo "Extracting plugin.xml from: $LP_JAR"
+              SINCE_BUILD=$(unzip -p "$LP_JAR" META-INF/plugin.xml 2>/dev/null | grep -oE 'since-build="[0-9]+"' | grep -oE '[0-9]+' | head -1)
+            fi
+          fi
+
+          if [ -z "$SINCE_BUILD" ]; then
+            echo "WARNING: Could not determine LivePlugin since-build, skipping compatibility check"
+          else
+            echo "LivePlugin since-build: $SINCE_BUILD"
+            if [ "$IDEA_BUILD_NUM" -lt "$SINCE_BUILD" ]; then
+              echo ""
+              echo "========================================"
+              echo "FATAL: Version incompatibility detected!"
+              echo "  IDEA build:       $IDEA_BUILD_NUM ($IDEA_BUILD)"
+              echo "  LivePlugin needs: $SINCE_BUILD+"
+              echo ""
+              echo "  LivePlugin will NOT load, causing test timeouts."
+              echo "  The sandbox image is stale - needs rebuild with newer IDEA."
+              echo "  Fix: trigger docker-image.yml workflow or update Dockerfile."
+              echo "========================================"
+              exit 1
+            else
+              echo "OK: IDEA build $IDEA_BUILD_NUM >= LivePlugin since-build $SINCE_BUILD"
+            fi
+          fi
 
       - name: Start Xvfb
         id: xvfb
