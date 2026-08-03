@@ -105,7 +105,7 @@ check_json_field() {
 
     # Extract the numeric value using grep + sed (no python3 dependency)
     local value
-    value=$(grep "\"$field\"" "$summary_file" 2>/dev/null | head -1 | sed 's/.*: *//' | sed 's/[^0-9].*//' | tr -d ' ')
+    value=$(grep "\"$field\"" "$summary_file" 2>/dev/null | head -1 | sed 's/.*: *//' | sed 's/[^0-9].*//' | tr -d ' ' || true)
 
     if [ -z "$value" ]; then
         log_error "FAILED: $description - field '$field' not found in JSON"

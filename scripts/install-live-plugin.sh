@@ -54,7 +54,7 @@ install_from_github() {
     local release_url="https://api.github.com/repos/dkandalov/live-plugin/releases/latest"
     local download_url
     download_url=$(curl -s --connect-timeout 15 --max-time 30 "$release_url" 2>/dev/null | \
-        jq -r '.assets[]? | select(.name? | endswith(".zip")) | .browser_download_url // empty' 2>/dev/null | head -1)
+        jq -r '.assets[]? | select(.name? | endswith(".zip")) | .browser_download_url // empty' 2>/dev/null | head -1 || true)
 
     if [ -z "$download_url" ]; then
         echo "Could not find download URL from GitHub releases"
@@ -97,14 +97,14 @@ if install_from_marketplace || install_from_github || install_from_fixed_id; the
     rm -f /tmp/live-plugin.zip
 
     # Verify installation
-    LIVEPLUGIN_DIR=$(find "$PLUGINS_DIR" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1)
+    LIVEPLUGIN_DIR=$(find "$PLUGINS_DIR" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1 || true)
     if [ -n "$LIVEPLUGIN_DIR" ]; then
         echo "LivePlugin installed successfully at: $LIVEPLUGIN_DIR"
-        ls "$LIVEPLUGIN_DIR" | head -10
+        ls "$LIVEPLUGIN_DIR" | head -10 || true
     else
         echo "WARNING: LivePlugin extracted but directory not found."
         echo "Contents of plugins dir:"
-        ls "$PLUGINS_DIR" | head -20
+        ls "$PLUGINS_DIR" | head -20 || true
     fi
 else
     echo "ERROR: Could not download LivePlugin from any source"

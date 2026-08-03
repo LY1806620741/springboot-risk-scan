@@ -142,7 +142,7 @@ jobs:
             echo "exists=true" >> $GITHUB_OUTPUT
             echo "Image already exists: $HASHED_IMAGE"
             # 同时确保 :latest 标签指向最新
-            docker manifest inspect "$HASHED_IMAGE" | head -20
+            docker manifest inspect "$HASHED_IMAGE" | head -20 || true
           else
             echo "exists=false" >> $GITHUB_OUTPUT
             echo "Image not found, will build: $HASHED_IMAGE"
@@ -183,7 +183,7 @@ jobs:
           echo "Verifying image: $IMAGE"
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
             echo "Image successfully pushed to $IMAGE"
-            docker manifest inspect "$IMAGE" | head -20
+            docker manifest inspect "$IMAGE" | head -20 || true
           else
             echo "Failed to push image to $IMAGE"
             exit 1
@@ -316,22 +316,22 @@ jobs:
           fi
           echo "IDEA build: $IDEA_BUILD"
           # 提取 build 号前三位数字作为主版本比较 (241, 261, 262 ...)
-          IDEA_BUILD_NUM=$(echo "$IDEA_BUILD" | grep -oE '[0-9]{3}' | head -1)
+          IDEA_BUILD_NUM=$(echo "$IDEA_BUILD" | grep -oE '[0-9]{3}' | head -1 || true)
           echo "IDEA build number: $IDEA_BUILD_NUM"
  
           # 从 LivePlugin 的 plugin.xml 中提取 since-build
           SINCE_BUILD=""
           # 尝试从文件系统找 plugin.xml
-          LP_XML=$(find "${IDEA_HOME}/plugins" -path "*ive*lugin*/META-INF/plugin.xml" 2>/dev/null | head -1)
+          LP_XML=$(find "${IDEA_HOME}/plugins" -path "*ive*lugin*/META-INF/plugin.xml" 2>/dev/null | head -1 || true)
           if [ -n "$LP_XML" ]; then
             echo "Found LivePlugin plugin.xml: $LP_XML"
-            SINCE_BUILD=$(grep -oE 'since-build="[0-9]+"' "$LP_XML" | grep -oE '[0-9]+' | head -1)
+            SINCE_BUILD=$(grep -oE 'since-build="[0-9]+"' "$LP_XML" | grep -oE '[0-9]+' | head -1 || true)
           else
             # 尝试从 JAR 中提取
-            LP_JAR=$(find "${IDEA_HOME}/plugins" -path "*ive*lugin*" -name "*.jar" 2>/dev/null | head -1)
+            LP_JAR=$(find "${IDEA_HOME}/plugins" -path "*ive*lugin*" -name "*.jar" 2>/dev/null | head -1 || true)
             if [ -n "$LP_JAR" ]; then
               echo "Extracting plugin.xml from: $LP_JAR"
-              SINCE_BUILD=$(unzip -p "$LP_JAR" META-INF/plugin.xml 2>/dev/null | grep -oE 'since-build="[0-9]+"' | grep -oE '[0-9]+' | head -1)
+              SINCE_BUILD=$(unzip -p "$LP_JAR" META-INF/plugin.xml 2>/dev/null | grep -oE 'since-build="[0-9]+"' | grep -oE '[0-9]+' | head -1 || true)
             fi
           fi
  
@@ -407,7 +407,7 @@ jobs:
       - name: "[DIAG] Sandbox setup verification"
         run: |
           echo "=== Sandbox structure ==="
-          find ${SANDBOX_DIR} -maxdepth 4 -type f 2>/dev/null | sort | head -50
+          find ${SANDBOX_DIR} -maxdepth 4 -type f 2>/dev/null | sort | head -50 || true
           echo ""
           echo "=== Sandbox disk usage ==="
           du -sh ${SANDBOX_DIR} 2>/dev/null || true
