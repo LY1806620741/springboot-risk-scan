@@ -60,11 +60,11 @@ done
 # ---- IDEA 安装目录内容 ----
 if [ -d "$IDEA_HOME" ]; then
     log_info "IDEA_HOME contents:"
-    ls -la "$IDEA_HOME/" 2>/dev/null | head -20
+    ls -la "$IDEA_HOME/" 2>/dev/null | head -20 || true
     log_info "IDEA_HOME/bin contents:"
-    ls -la "$IDEA_HOME/bin/" 2>/dev/null | head -20
+    ls -la "$IDEA_HOME/bin/" 2>/dev/null | head -20 || true
     log_info "IDEA_HOME/plugins contents:"
-    ls -la "$IDEA_HOME/plugins/" 2>/dev/null | head -30
+    ls -la "$IDEA_HOME/plugins/" 2>/dev/null | head -30 || true
 fi
 
 # ---- 创建 sandbox 目录 ----
@@ -246,7 +246,7 @@ if [ -n "${GITHUB_ENV:-}" ]; then
 fi
 
 log_step "Sandbox structure overview"
-find "$SANDBOX_DIR" -maxdepth 4 -type f 2>/dev/null | sort | head -40
+find "$SANDBOX_DIR" -maxdepth 4 -type f 2>/dev/null | sort | head -40 || true
 log_info "Total files in sandbox: $(find "$SANDBOX_DIR" -type f 2>/dev/null | wc -l)"
 log_info "Total dirs in sandbox:  $(find "$SANDBOX_DIR" -type d 2>/dev/null | wc -l)"
-log_info "Sandbox disk usage: $(du -sh "$SANDBOX_DIR" 2>/dev/null | cut -f1)"
+log_info "Sandbox disk usage: $(du -sh "$SANDBOX_DIR" 2>/dev/null | cut -f1 || true)"

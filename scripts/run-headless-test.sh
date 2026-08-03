@@ -76,14 +76,14 @@ log_info "DISPLAY exported as $DISPLAY"
 
 # Step 1: Verify LivePlugin is installed in IDEA plugins directory
 log_step "Step 1: Verify LivePlugin installation"
-LIVEPLUGIN_DIR=$(find "$IDEA_HOME/plugins" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1)
+LIVEPLUGIN_DIR=$(find "$IDEA_HOME/plugins" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1 || true)
 if [ -z "$LIVEPLUGIN_DIR" ]; then
     log_error "LivePlugin not found in $IDEA_HOME/plugins/"
     log_info "Plugins directory contents:"
     ls -la "$IDEA_HOME/plugins/" 2>/dev/null | head -30 || true
     log_info "Attempting to install LivePlugin..."
     bash "$(dirname "$0")/install-live-plugin.sh" "$IDEA_HOME"
-    LIVEPLUGIN_DIR=$(find "$IDEA_HOME/plugins" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1)
+    LIVEPLUGIN_DIR=$(find "$IDEA_HOME/plugins" -maxdepth 2 -iname "*live*plugin*" -o -iname "LivePlugin" 2>/dev/null | head -1 || true)
     if [ -z "$LIVEPLUGIN_DIR" ]; then
         log_error "FATAL: Could not install LivePlugin. Aborting."
         exit 1
@@ -91,7 +91,7 @@ if [ -z "$LIVEPLUGIN_DIR" ]; then
 fi
 log_info "LivePlugin found at: $LIVEPLUGIN_DIR"
 log_info "LivePlugin contents:"
-ls -la "$LIVEPLUGIN_DIR/" 2>/dev/null | head -10
+ls -la "$LIVEPLUGIN_DIR/" 2>/dev/null | head -10 || true
 
 # Step 2: Verify plugin files are deployed to sandbox
 log_step "Step 2: Verify plugin files in sandbox"
@@ -120,7 +120,7 @@ ls -la "$TARGET_PLUGIN_DIR/"
 
 # ---- 列出 sandbox 结构 ----
 log_info "Sandbox config/live-plugins structure:"
-find "$LIVE_PLUGINS_DIR" -type f 2>/dev/null | sort | head -30
+find "$LIVE_PLUGINS_DIR" -type f 2>/dev/null | sort | head -30 || true
 
 # Step 3: Basic plugin.kts sanity check
 log_step "Step 3: Basic plugin.kts sanity check"
