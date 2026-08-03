@@ -210,7 +210,7 @@ jobs:
       packages: read
     # 直接使用预装 IDEA 的容器镜像
     container:
-      image: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:latest
+      image: ${{ env.GHCR_IMAGE }}:${{ needs.ensure-image.outputs.image-tag }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -221,7 +221,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
- 
+
+      - name: "[DIAG] Confirm container image & IDEA files"
+        run: |
+          echo "Using image: ${{ env.GHCR_IMAGE }}:${{ needs.ensure-image.outputs.image-tag }}"
+          echo "Inspecting /opt/idea:"
+          ls -la /opt/idea 2>/dev/null || echo "/opt/idea not present"
+          echo "Showing build.txt (if present):"
+          cat /opt/idea/build.txt 2>/dev/null || echo "build.txt not found"
+
       - name: "[DIAG] Container environment"
         run: |
           echo "=============================================="
