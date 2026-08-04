@@ -194,26 +194,42 @@ com.intellij.ml.llm
 com.jetbrains.ai
 com.intellij.aibot
 com.intellij.ai
+# Disable License/Promo plugins (IDEA 2026.2+ moved AIPromoWindowStatistics
+# and LicensingFacade into the license plugin, causing CI hangs)
+com.intellij.license
+com.jetbrains.license
+com.intellij.licensing
+# Disable consent/lifecycle trackers (network waits in headless CI)
+com.intellij.jb.consents
+com.intellij.consents
+com.intellij.lifecycle.tracker
 EOF
 
 # ============================================================
-# 自动扫描并禁用 AI / Assistant / Promo 相关插件
+# 自动扫描并禁用 AI / Assistant / Promo / License 相关插件
 # 原因：headless 沙箱无许可证，AIPromoWindowAdvisor 会 await
 #       LicensingFacade.getInstance() 长达 30s+，重试 5 次后
 #       才放弃，把 180s 超时吃光，LivePlugin 没机会加载完成。
 # 通过扫描 plugin.xml 的 <id> 和 <name> 字段动态发现，避免
 # 硬编码 plugin id 在不同 IDEA 版本间失效。
+# 注意：IDEA 2026.2+ 的 AIPromoWindowStatistics / AIPromoUtil /
+#       LicensingFacade 在 com.intellij.license 插件中（路径是
+#       license.ui.promo），不在 ai 插件中。所以必须匹配 license。
 # ============================================================
-log_step "Auto-detecting AI/Assistant/Promo plugins to disable"
+log_step "Auto-detecting AI/Assistant/Promo/License plugins to disable"
 AI_HIT_COUNT=0
 while IFS= read -r xml; do
     [ -z "$xml" ] && continue
     plugin_id=$(grep -oE '<id>[^<]+</id>' "$xml" 2>/dev/null | head -1 | sed -E 's/<\/?id>//g')
     plugin_name=$(grep -oE '<name>[^<]+</name>' "$xml" 2>/dev/null | head -1 | sed -E 's/<\/?name>//g')
-    # 命中条件：id 或 name 含 ai/assistant/promo/grazie/code-with-me
-    if echo "$plugin_id $plugin_name" | grep -qiE "(^|[._-])(ai|assistant|promo|grazie|code-with-me)([._-]|$)|aiassistant|aipromo"; then
+    # 命中条件：id 或 name 含 ai/assistant/promo/grazie/code-with-me/license
+    # IDEA 2026.2+ 的 AIPromo/LicensingFacade 在 com.intellij.license 插件内，
+    # 所以必须把 license 也加入匹配词。
+    if echo "$plugin_id $plugin_name" | grep -qiE "(^|[._-])(ai|assistant|promo|grazie|code-with-me|license)([._-]|$)|aiassistant|aipromo|licensingfacade"; then
         # 保护：不要误禁用 kotlin / maven / gradle / liveplugin 自身
-        if echo "$plugin_id" | grep -qiE "kotlin|maven|gradle|liveplugin|com\.intellij\.modules\."; then
+        # 注意："com.intellij.modules.*" 是 IDEA 2026.2+ 的模块依赖，不是插件 id，
+        # 所以保护条件改为精确匹配，避免把含 "license" 的合法插件漏掉。
+        if echo "$plugin_id" | grep -qiE "^(org\.jetbrains\.kotlin|org\.jetbrains\.maven|org\.jetbrains\.gradle|.*liveplugin.*|com\.intellij\.maven\.errorProne\.compiler)$"; then
             log_info "  skip (protected): id=$plugin_id name=$plugin_name"
             continue
         fi
@@ -222,10 +238,29 @@ while IFS= read -r xml; do
         AI_HIT_COUNT=$((AI_HIT_COUNT + 1))
     fi
 done < <(find "$IDEA_HOME/plugins" -maxdepth 3 -name "plugin.xml" -path "*/META-INF/*" 2>/dev/null)
-log_info "Disabled $AI_HIT_COUNT AI/Assistant/Promo plugin(s)"
+log_info "Disabled $AI_HIT_COUNT AI/Assistant/Promo/License plugin(s)"
 
-# 兜底：常见 AI 插件 id（防止扫描漏掉）
-for fallback_id in com.intellij.ai com.intellij.aiAssistant org.jetbrains.plugins.ai com.jetbrains.ai; do
+# 兜底：常见 AI / License / Promo 插件 id（防止扫描漏掉）
+# IDEA 2026.2+ 把 AIPromo 和 LicensingFacade 放在 com.intellij.license 插件中
+for fallback_id in \
+    com.intellij.ai \
+    com.intellij.aiAssistant \
+    org.jetbrains.plugins.ai \
+    com.jetbrains.ai \
+    com.intellij.ml \
+    com.intellij.ml.llm \
+    com.intellij.aibot \
+    com.intellij.license \
+    com.jetbrains.license \
+    com.intellij.licensing \
+    com.intellij.license.ui.promo \
+    com.intellij.platform.license \
+    com.jetbrains.promo \
+    com.intellij.promo \
+    com.intellij.ai.promo \
+    com.intellij.jb.consents \
+    com.intellij.consents \
+    com.intellij.lifecycle.tracker; do
     if ! grep -q "^${fallback_id}$" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null; then
         echo "$fallback_id" >> "$SANDBOX_DIR/config/disabled_plugins.txt"
         log_info "  added fallback: $fallback_id"

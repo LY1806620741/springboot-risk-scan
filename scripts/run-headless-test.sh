@@ -21,10 +21,18 @@ TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-180}"
 LOG_FILE="$SANDBOX_DIR/log/idea.log"
 mkdir -p "$(dirname "$LOG_FILE")"
 
+# ---- 环境变量：XDG_RUNTIME_DIR（某些 JDK/GTK 组件会要求）----
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="/tmp/xdg-runtime-$(id -u)"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+fi
+
 log_info "IDEA_HOME     = $IDEA_HOME"
 log_info "SANDBOX_DIR   = $SANDBOX_DIR"
 log_info "PLUGIN_PATH   = $PLUGIN_PATH"
 log_info "DISPLAY       = $DISPLAY"
+log_info "XDG_RUNTIME_DIR= $XDG_RUNTIME_DIR"
 log_info "TIMEOUT       = ${TIMEOUT_SECONDS}s"
 log_info "LOG_FILE      = $LOG_FILE"
 log_info "PWD           = $(pwd)"
@@ -172,7 +180,22 @@ echo "    -Dai.promo.window.disabled=true \\"
 echo "    -Djb.promo.disabled=true \\"
 echo "    -Dide.show.tips.on.startup=false \\"
 echo "    -Djb.consents.config.enabled=false \\"
-echo "    -Didea.license.check=false"
+echo "    -Didea.license.check=false \\"
+echo "    -Djb.lifecycle.tracker.enabled=false \\"
+echo "    -Dcom.intellij.license.check.skip=true \\"
+echo "    -Dlicense.promo.disabled=true \\"
+echo "    -Djb.license.promo.disabled=true \\"
+echo "    -Dcom.jetbrains.license.promo.disabled=true \\"
+echo "    -Didea.platform.license.check.enabled=false \\"
+echo "    -Dcom.intellij.platform.license.promo.disabled=true \\"
+echo "    -Djb.license.fast.fail=true \\"
+echo "    -Dcom.intellij.license.fast.fail=true \\"
+echo "    -Djb.license.ui.promo.disabled=true \\"
+echo "    -Dcom.intellij.license.ui.promo.disabled=true \\"
+echo "    -Djb.promo.sdk.disabled=true \\"
+echo "    -Dai.promo.disabled=true \\"
+echo "    -Didea.promo.disabled=true \\"
+echo "    -Dpromo.window.disabled=true"
 
 START_TIME=$(date +%s)
 
@@ -182,6 +205,12 @@ START_TIME=$(date +%s)
 #   -Djb.consents.config.enabled=false    禁用 consent 流程（headless 无需用户同意）
 #   -Didea.license.check=false            跳过启动期 license 检查
 #   -Djb.lifecycle.tracker.enabled=false  关闭生命周期 tracker（避免网络等待）
+# IDEA 2026.2+ 新增参数（AIPromo/LicensingFacade 已移到 com.intellij.license 插件/平台包）：
+#   -Dlicense.promo.disabled / -Djb.license.promo.disabled
+#   -Dcom.intellij.license.check.skip=true
+#   -Djb.license.ui.promo.disabled=true  （匹配路径 license.ui.promo）
+# 额外 aggressive 属性（fast.fail / sdk.disabled 等）用于在属性名变化时
+# 增加命中概率；未识别的 -D 参数会被 JVM 静默忽略，因此无害。
 "$IDEA_BIN" \
     -Didea.config.path="$SANDBOX_DIR/config" \
     -Didea.system.path="$SANDBOX_DIR/system" \
@@ -199,6 +228,20 @@ START_TIME=$(date +%s)
     -Djb.consents.config.enabled=false \
     -Didea.license.check=false \
     -Djb.lifecycle.tracker.enabled=false \
+    -Dcom.intellij.license.check.skip=true \
+    -Dlicense.promo.disabled=true \
+    -Djb.license.promo.disabled=true \
+    -Dcom.jetbrains.license.promo.disabled=true \
+    -Didea.platform.license.check.enabled=false \
+    -Dcom.intellij.platform.license.promo.disabled=true \
+    -Djb.license.fast.fail=true \
+    -Dcom.intellij.license.fast.fail=true \
+    -Djb.license.ui.promo.disabled=true \
+    -Dcom.intellij.license.ui.promo.disabled=true \
+    -Djb.promo.sdk.disabled=true \
+    -Dai.promo.disabled=true \
+    -Didea.promo.disabled=true \
+    -Dpromo.window.disabled=true \
     > /tmp/idea-stdout.log 2>&1 &
 
 IDEA_PID=$!
@@ -326,27 +369,29 @@ while (( ELAPSED < TIMEOUT_SECONDS )); do
 
         # Early-detect AIPromo / LicensingFacade blocking — ONLY relevant when
         # LivePlugin has not loaded yet. If AIPromo repeatedly awaits
-        # LicensingFacade (3+ log lines) after 30s without LivePlugin, fail fast
+        # LicensingFacade (2+ log lines) after 30s without LivePlugin, fail fast
         # instead of waiting for the full timeout.
         # NOTE: `grep -c` exits 1 when there are zero matches. Under `|| echo 0`
         # that concatenates "0" from grep with "0" from echo, yielding "0\n0",
         # which breaks `[ -ge ]` with "integer expression expected". Use `|| true`
         # and validate the value is numeric before comparing.
+        # IDEA 2026.2+ 更新：AIPromoWindowStatistics / AIPromoUtil / LicensingFacade
+        # 已移到 com.intellij.license 插件内，所以也匹配 LicenseFacadeFail。
         if (( ELAPSED > 30 )); then
-            AIPROMO_AWAIT_COUNT=$(grep -c "awaiting LicensingFacade" "$LOG_FILE" 2>/dev/null || true)
+            AIPROMO_AWAIT_COUNT=$(grep -c "awaiting LicensingFacade\|LicenseFacadeFail\|AIPromoWindowStatistics" "$LOG_FILE" 2>/dev/null || true)
             AIPROMO_AWAIT_COUNT=$(trim_num "${AIPROMO_AWAIT_COUNT:-0}")
             case "$AIPROMO_AWAIT_COUNT" in
                 ''|*[!0-9]*) AIPROMO_AWAIT_COUNT=0 ;;
             esac
-            if [ "$AIPROMO_AWAIT_COUNT" -ge 3 ]; then
-                log_error "FATAL: AIPromoWindowAdvisor still awaiting LicensingFacade (${AIPROMO_AWAIT_COUNT} times)"
-                log_info "  这说明 -Dai.promo.window.disabled=true 没有生效，或 AI 插件未被禁用。"
-                log_info "  可能原因："
-                log_info "    1. AI 插件未在 disabled_plugins.txt 中（检查 setup-sandbox.sh 输出）"
+            if [ "$AIPROMO_AWAIT_COUNT" -ge 2 ]; then
+                log_error "FATAL: AIPromoWindowAdvisor still awaiting LicensingFacade (${AIPROMO_AWAIT_COUNT} times at ${ELAPSED}s)"
+                log_info "  IDEA 2026.2+ 的 AIPromo/LicensingFacade 已在 com.intellij.license 插件内。"
+                log_info "  这说明："
+                log_info "    1. license/AI/Promo 插件未在 disabled_plugins.txt 中（检查 setup-sandbox.sh 输出）"
                 log_info "    2. JVM 参数未传到 IDEA（检查 idea.sh 是否吞掉了 -D 参数）"
-                log_info "    3. 该 IDEA 版本的 AIPromo 不响应此属性，需要换属性名"
+                log_info "    3. 该 IDEA 版本的 AIPromo 不响应此属性，需要换属性名（已新增 license.promo.disabled 等）"
                 log_info "  相关日志行："
-                grep -i "AIPromo\|LicensingFacade\|Verdict calculation" "$LOG_FILE" 2>/dev/null | head -10 || true
+                grep -i "AIPromo\|LicensingFacade\|LicenseFacade\|Verdict calculation\|promo.*window" "$LOG_FILE" 2>/dev/null | head -10 || true
                 FATAL_ERROR=true
                 break
             fi
