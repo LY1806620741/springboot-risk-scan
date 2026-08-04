@@ -46,8 +46,10 @@ if [ ! -f "$IDEA_BIN" ]; then
     exit 1
 fi
 
+_BIN_SIZE=$(wc -c < "$IDEA_BIN" 2>/dev/null || echo 0)
+_BIN_SIZE=$(echo "$_BIN_SIZE" | tr -d ' \n\r\t' | head -1)
 log_info "Using IDEA binary: $IDEA_BIN"
-log_info "IDEA binary size: $(wc -c < "$IDEA_BIN") bytes"
+log_info "IDEA binary size: ${_BIN_SIZE} bytes"
 log_info "IDEA binary type: $(file "$IDEA_BIN" 2>/dev/null || true)"
 
 # ---- 检查 Java ----
@@ -129,7 +131,8 @@ if [ ! -f "$TARGET_PLUGIN_DIR/plugin.kts" ]; then
     exit 1
 fi
 
-PLUGIN_KTS_SIZE=$(wc -c < "$TARGET_PLUGIN_DIR/plugin.kts")
+PLUGIN_KTS_SIZE=$(wc -c < "$TARGET_PLUGIN_DIR/plugin.kts" 2>/dev/null || echo 0)
+PLUGIN_KTS_SIZE=$(echo "$PLUGIN_KTS_SIZE" | tr -d ' \n\r\t' | head -1)
 log_info "plugin.kts size: ${PLUGIN_KTS_SIZE} bytes"
 
 # Check for expected patterns
@@ -164,7 +167,10 @@ echo "    -Didea.log.path=$SANDBOX_DIR/log \\"
 echo "    -Djava.awt.headless=false \\"
 echo "    -Didea.trust.disabled=true \\"
 echo "    -Dliveplugin.runAllPluginsOnStartup=true \\"
-echo "    -Didea.ProcessCanceledException=disabled"
+echo "    -Didea.ProcessCanceledException=disabled \\"
+echo "    -Dai.promo.window.disabled=true \\"
+echo "    -Djb.promo.disabled=true \\"
+echo "    -Dide.show.tips.on.startup=false"
 
 START_TIME=$(date +%s)
 
@@ -180,6 +186,9 @@ START_TIME=$(date +%s)
     -Didea.suppress.statistics.report=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
     -Didea.ProcessCanceledException=disabled \
+    -Dai.promo.window.disabled=true \
+    -Djb.promo.disabled=true \
+    -Dide.show.tips.on.startup=false \
     > /tmp/idea-stdout.log 2>&1 &
 
 IDEA_PID=$!
@@ -199,11 +208,15 @@ fi
 # 等待日志文件出现
 log_info "Waiting for IDEA log file to appear..."
 LOG_WAIT_START=$(date +%s)
-while [ ! -f "$LOG_FILE" ] && [ $(( $(date +%s) - LOG_WAIT_START )) -lt 60 ]; do
+_LOG_WAIT_ELAPSED=0
+while [ ! -f "$LOG_FILE" ] && [ "$_LOG_WAIT_ELAPSED" -lt 60 ]; do
     sleep 2
+    _LOG_WAIT_ELAPSED=$(( $(date +%s) - LOG_WAIT_START ))
 done
 if [ -f "$LOG_FILE" ]; then
-    log_info "✅ Log file found at $LOG_FILE ($(wc -c < "$LOG_FILE") bytes)"
+    _LOG_FSIZE=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+    _LOG_FSIZE=$(echo "$_LOG_FSIZE" | tr -d ' \n\r\t' | head -1)
+    log_info "✅ Log file found at $LOG_FILE (${_LOG_FSIZE} bytes)"
 else
     log_warn "Log file not found after 60s, continuing anyway"
     log_info "Checking /tmp for any idea logs:"
@@ -213,10 +226,17 @@ fi
 LIVEPLUGIN_LOADED=false
 FATAL_ERROR=false
 IDEA_READY=false
+AIPROMO_CHECK_COUNT=0
 LAST_LOG_CHECK=$(date +%s)
 
-while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
-    ELAPSED=$(( $(date +%s) - START_TIME ))
+# Helper: trim whitespace/newlines from numeric value
+trim_num() { echo "$1" | tr -d ' \n\r\t' | head -1; }
+
+ELAPSED=0
+while (( ELAPSED < TIMEOUT_SECONDS )); do
+    _NOW=$(date +%s)
+    ELAPSED=$(( _NOW - START_TIME ))
+    ELAPSED=$(trim_num "$ELAPSED")
 
     # Check if IDEA process is still alive
     if ! kill -0 "$IDEA_PID" 2>/dev/null; then
@@ -226,7 +246,8 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
         log_info "IDEA exit code: $IDEA_EXIT_CODE"
 
         if [ -f "$LOG_FILE" ]; then
-            log_info "Log file size: $(wc -c < "$LOG_FILE") bytes"
+            _LOG_BYTES=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0); _LOG_BYTES=$(trim_num "$_LOG_BYTES")
+            log_info "Log file size: ${_LOG_BYTES} bytes"
             # Check for incompatibility first (the word "LivePlugin" appears in
             # incompatibility errors, so a plain grep would be a false positive)
             if grep -qi "not compatible with the current version of the IDE" "$LOG_FILE" 2>/dev/null; then
@@ -270,6 +291,23 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
             break
         fi
 
+        # Check for AIPromoWindowAdvisor stuck (CI blocking issue)
+        if grep -qi "AIPromoWindowAdvisor.*awaiting LicensingFacade\|AIPromoUtil - awaiting LicensingFacade" "$LOG_FILE" 2>/dev/null; then
+            AIPROMO_CHECK_COUNT=$(( AIPROMO_CHECK_COUNT + 1 ))
+            if (( AIPROMO_CHECK_COUNT >= 3 )); then
+                log_error "FATAL: AIPromoWindowAdvisor still awaiting LicensingFacade (${AIPROMO_CHECK_COUNT} times)"
+                log_info "  这说明 -Dai.promo.window.disabled=true 没有生效，或者 AI 插件没有被禁用。"
+                log_info "  已尝试通过以下方式修复："
+                log_info "    1. 在 disabled_plugins.txt 中禁用 com.intellij.ml / com.jetbrains.ai 等 AI 插件"
+                log_info "    2. 在 idea.sh 启动参数中追加 -Dai.promo.window.disabled=true -Djb.promo.disabled=true"
+                log_info "  如果仍出现此问题，检查 idea.sh 是否吞掉了 -D 参数，或尝试更新 IDEA 版本。"
+                log_info "  相关日志行："
+                grep -i "AIPromoWindowAdvisor\|AIPromoUtil\|AIPromoWindowStatistics" "$LOG_FILE" 2>/dev/null | head -20 || true
+                FATAL_ERROR=true
+                break
+            fi
+        fi
+
         # Check for LivePlugin incompatibility (MUST be before the "LivePlugin" grep,
         # because the incompatibility error message also contains the word "LivePlugin")
         if grep -qi "not compatible with the current version of the IDE" "$LOG_FILE" 2>/dev/null; then
@@ -302,7 +340,7 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
     fi
 
     # If IDEA has been running for > 60s and LivePlugin still not detected, check stdout
-    if [ $ELAPSED -gt 60 ] && [ -f /tmp/idea-stdout.log ]; then
+    if (( ELAPSED > 60 )) && [ -f /tmp/idea-stdout.log ]; then
         if grep -qi "LivePlugin.*not found\|Cannot load plugin\|plugin.*error\|PluginManager.*error" /tmp/idea-stdout.log 2>/dev/null; then
             log_error "Plugin loading error detected in stdout"
             log_info "Error context from stdout:"
@@ -313,18 +351,20 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
     fi
 
     # ---- 定期输出进程状态 ----
-    if [ $(( ELAPSED % 30 )) -eq 0 ] && [ $(( ELAPSED - LAST_LOG_CHECK )) -ge 30 ]; then
+    _MOD=$(( ELAPSED % 30 )); _MOD=$(trim_num "$_MOD")
+    _DIFF=$(( ELAPSED - LAST_LOG_CHECK )); _DIFF=$(trim_num "$_DIFF")
+    if (( _MOD == 0 )) && (( _DIFF >= 30 )); then
         LAST_LOG_CHECK=$ELAPSED
         log_info "  ... still waiting (${ELAPSED}s elapsed, PID=$IDEA_PID alive)"
         if [ -f "$LOG_FILE" ]; then
-            log_info "  Log file: $(wc -c < "$LOG_FILE") bytes, $(wc -l < "$LOG_FILE") lines"
+            _BYTES=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0); _BYTES=$(trim_num "$_BYTES")
+            _LINES=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0); _LINES=$(trim_num "$_LINES")
+            log_info "  Log file: ${_BYTES} bytes, ${_LINES} lines"
             log_info "  Log tail (last 3 lines):"
-            tail -3 "$LOG_FILE" | while read -r line; do log_info "    $line"; done
+            tail -3 "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do log_info "    $line"; done || true
         fi
         # 进程资源使用
-        if ps -p "$IDEA_PID" -o pid,rss,vsz,pcpu,comm 2>/dev/null | tail -1; then
-            true
-        fi
+        ps -p "$IDEA_PID" -o pid,rss,vsz,pcpu,etime,comm 2>/dev/null | tail -1 || true
     fi
 
     sleep 5
@@ -336,7 +376,9 @@ log_step "Diagnostic output"
 echo ""
 echo "=== IDEA log snippet (last 80 lines) ==="
 if [ -f "$LOG_FILE" ]; then
-    log_info "Log file: $(wc -c < "$LOG_FILE") bytes, $(wc -l < "$LOG_FILE") lines"
+    _BYTES=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0); _BYTES=$(trim_num "$_BYTES")
+    _LINES=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0); _LINES=$(trim_num "$_LINES")
+    log_info "Log file: ${_BYTES} bytes, ${_LINES} lines"
     tail -80 "$LOG_FILE"
 else
     log_warn "Log file not found: $LOG_FILE"

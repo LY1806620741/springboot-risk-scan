@@ -187,6 +187,13 @@ org.jetbrains.plugins.github
 org.jetbrains.plugins.gitlab
 com.intellij.tasks
 org.jetbrains.plugins.gradle
+# Disable AI/ML-related plugins to prevent AIPromoWindowAdvisor from running
+# (it blocks on LicensingFacade.getInstance() and causes test timeouts)
+com.intellij.ml
+com.intellij.ml.llm
+com.jetbrains.ai
+com.intellij.aibot
+com.intellij.ai
 EOF
 log_dump_file "disabled_plugins.txt" "$SANDBOX_DIR/config/disabled_plugins.txt"
 
