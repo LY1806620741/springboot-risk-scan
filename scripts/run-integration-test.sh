@@ -371,11 +371,19 @@ echo "    -Didea.plugins.path=$SANDBOX_DIR/plugins \\"
 echo "    -Didea.log.path=$SANDBOX_DIR/log \\"
 echo "    -Djava.awt.headless=false \\"
 echo "    -Didea.trust.disabled=true \\"
-echo "    -Dliveplugin.runAllPluginsOnStartup=true"
+echo "    -Dliveplugin.runAllPluginsOnStartup=true \\"
+echo "    -Dai.promo.window.disabled=true \\"
+echo "    -Djb.promo.disabled=true \\"
+echo "    -Djb.consents.config.enabled=false \\"
+echo "    -Didea.license.check=false \\"
+echo "    -Djb.lifecycle.tracker.enabled=false"
 
 START_TIME=$(date +%s)
 
 # Start IDEA with the sample project
+# NOTE: 必须带上和 run-headless-test.sh 相同的 AI/promo/license 抑制参数，
+# 否则 AIPromoWindowAdvisor 会阻塞在 LicensingFacade.getInstance() 上，
+# 导致 IDEA 启动卡住、LivePlugin 无法加载、plugin.kts 永远不执行。
 "$IDEA_BIN" \
     "$SAMPLE_PROJECT" \
     -Didea.config.path="$SANDBOX_DIR/config" \
@@ -385,6 +393,14 @@ START_TIME=$(date +%s)
     -Djava.awt.headless=false \
     -Didea.trust.disabled=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
+    -Didea.ProcessCanceledException=disabled \
+    -Dai.promo.window.disabled=true \
+    -Djb.promo.disabled=true \
+    -Dide.show.tips.on.startup=false \
+    -Djb.consents.config.enabled=false \
+    -Didea.license.check=false \
+    -Djb.lifecycle.tracker.enabled=false \
+    -Didea.suppress.statistics.report=true \
     > /tmp/idea-integration-stdout.log 2>&1 &
 
 IDEA_PID=$!
