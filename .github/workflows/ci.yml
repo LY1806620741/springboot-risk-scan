@@ -356,12 +356,22 @@ jobs:
             fi
           fi
  
-      - name: Install Xvfb and utilities
+      - name: Install Xvfb and utilities (only if missing)
         run: |
-          # Safety net: ensure Xvfb and process utilities are available
-          # even if the sandbox image is stale or missing them
-          apt-get update -y
-          DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb psmisc procps unzip || true
+          # 镜像 (Dockerfile) 已预装 xvfb/psmisc/procps/unzip，
+          # 仅在缺失时才 apt-get install，避免每次都 apt-get update 浪费时间
+          MISSING=()
+          command -v Xvfb   >/dev/null 2>&1 || MISSING+=(xvfb)
+          command -v pkill  >/dev/null 2>&1 || MISSING+=(psmisc)
+          command -v pgrep  >/dev/null 2>&1 || MISSING+=(procps)
+          command -v unzip  >/dev/null 2>&1 || MISSING+=(unzip)
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            echo "Missing: ${MISSING[*]} — installing..."
+            apt-get update -y
+            DEBIAN_FRONTEND=noninteractive apt-get install -y "${MISSING[@]}"
+          else
+            echo "All utilities already installed in image — skipping apt-get"
+          fi
           echo "Confirming binaries:"
           which Xvfb || echo "WARNING: Xvfb still not found after install"
           which pkill || echo "WARNING: pkill not found"
