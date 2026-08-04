@@ -357,6 +357,7 @@ jobs:
           fi
  
       - name: Install Xvfb and utilities (only if missing)
+        shell: bash
         run: |
           # 镜像 (Dockerfile) 已预装 xvfb/psmisc/procps/unzip，
           # 仅在缺失时才 apt-get install，避免每次都 apt-get update 浪费时间
