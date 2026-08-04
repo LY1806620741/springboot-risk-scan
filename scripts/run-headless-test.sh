@@ -170,11 +170,18 @@ echo "    -Dliveplugin.runAllPluginsOnStartup=true \\"
 echo "    -Didea.ProcessCanceledException=disabled \\"
 echo "    -Dai.promo.window.disabled=true \\"
 echo "    -Djb.promo.disabled=true \\"
-echo "    -Dide.show.tips.on.startup=false"
+echo "    -Dide.show.tips.on.startup=false \\"
+echo "    -Djb.consents.config.enabled=false \\"
+echo "    -Didea.license.check=false"
 
 START_TIME=$(date +%s)
 
 # Use dump-shared-index to speed up first startup and avoid index build overhead
+# AI Promo / LicensingFacade 跳过参数：
+#   -Dai.promo.window.disabled=true       禁用 AIPromoWindowAdvisor（否则会反复重试）
+#   -Djb.consents.config.enabled=false    禁用 consent 流程（headless 无需用户同意）
+#   -Didea.license.check=false            跳过启动期 license 检查
+#   -Djb.lifecycle.tracker.enabled=false  关闭生命周期 tracker（避免网络等待）
 "$IDEA_BIN" \
     -Didea.config.path="$SANDBOX_DIR/config" \
     -Didea.system.path="$SANDBOX_DIR/system" \
@@ -189,6 +196,9 @@ START_TIME=$(date +%s)
     -Dai.promo.window.disabled=true \
     -Djb.promo.disabled=true \
     -Dide.show.tips.on.startup=false \
+    -Djb.consents.config.enabled=false \
+    -Didea.license.check=false \
+    -Djb.lifecycle.tracker.enabled=false \
     > /tmp/idea-stdout.log 2>&1 &
 
 IDEA_PID=$!
@@ -316,6 +326,24 @@ while (( ELAPSED < TIMEOUT_SECONDS )); do
             grep -i "not compatible" "$LOG_FILE" 2>/dev/null | head -5 || true
             log_info "The sandbox image has an IDEA version too old for the installed LivePlugin."
             log_info "Fix: rebuild the sandbox image (trigger docker-image.yml or update Dockerfile)."
+            FATAL_ERROR=true
+            break
+        fi
+
+        # Early-detect AIPromo / LicensingFacade 阻塞：
+        # 如果反复 await LicensingFacade.getInstance() 超过 3 次，说明
+        # JVM 参数 -Dai.promo.window.disabled=true 没生效，立即失败给出
+        # 明确建议，而不是等 180s 超时。
+        AIPROMO_AWAIT_COUNT=$(grep -c "awaiting LicensingFacade" "$LOG_FILE" 2>/dev/null || echo 0)
+        if [ "${AIPROMO_AWAIT_COUNT:-0}" -ge 3 ]; then
+            log_error "FATAL: AIPromoWindowAdvisor still awaiting LicensingFacade (${AIPROMO_AWAIT_COUNT} times)"
+            log_info "  这说明 -Dai.promo.window.disabled=true 没有生效。"
+            log_info "  可能原因："
+            log_info "    1. AI 插件未在 disabled_plugins.txt 中（检查 setup-sandbox.sh 输出）"
+            log_info "    2. JVM 参数未传到 IDEA（检查 idea.sh 是否吞掉了 -D 参数）"
+            log_info "    3. 该 IDEA 版本的 AIPromo 不响应此属性，需要换属性名"
+            log_info "  相关日志行："
+            grep -i "AIPromo\|LicensingFacade\|Verdict calculation" "$LOG_FILE" 2>/dev/null | head -10 || true
             FATAL_ERROR=true
             break
         fi

@@ -421,6 +421,39 @@ jobs:
           echo "=== Memory ==="
           free -m
  
+      - name: "[DIAG] Detect AI/LicensingFacade blockers"
+        run: |
+          echo "=== AI / promo / license related plugins in IDEA_HOME ==="
+          # 列出所有插件的 plugin.xml 路径，按名称匹配 AI/assistant/license/promo
+          find "${IDEA_HOME}/plugins" -maxdepth 3 -name "plugin.xml" -path "*/META-INF/*" 2>/dev/null | while read -r xml; do
+            name=$(basename "$(dirname "$(dirname "$xml")")")
+            if echo "$name" | grep -qiE "ai|assistant|license|promo| Grazie|code-with-me|grazie"; then
+              id=$(grep -oE '<id>[^<]+</id>' "$xml" 2>/dev/null | head -1 | sed -E 's/<\/?id>//g')
+              echo "  HIT: dir=$name id=${id:-<no-id>} xml=$xml"
+            fi
+          done
+          echo ""
+          echo "=== All plugin dirs containing 'ai' or 'assistant' in name ==="
+          find "${IDEA_HOME}/plugins" -maxdepth 2 -type d 2>/dev/null | grep -iE "ai|assistant|license|promo" || echo "(none)"
+          echo ""
+          echo "=== Plugin jars mentioning AIPromo / LicensingFacade ==="
+          # 扫描 lib/*.jar 中是否含相关类，用于确认插件 id
+          for jar in $(find "${IDEA_HOME}/plugins" -name "*.jar" 2>/dev/null); do
+            if unzip -l "$jar" 2>/dev/null | grep -qiE "AIPromo|LicensingFacade"; then
+              echo "  JAR: $jar"
+              unzip -l "$jar" 2>/dev/null | grep -iE "AIPromo|LicensingFacade" | head -3
+            fi
+          done
+          echo ""
+          echo "=== Current disabled_plugins.txt in sandbox ==="
+          cat "${SANDBOX_DIR}/config/disabled_plugins.txt" 2>/dev/null || echo "(not yet created)"
+          echo ""
+          echo "=== JVM system properties relevant to AI / license / promo ==="
+          echo "(这些属性需要在 run-headless-test.sh 中通过 -D 传入)"
+          echo "  -Dai.promo.window.disabled=true"
+          echo "  -Djb.consents.config.enabled=false"
+          echo "  -Didea.license.check=false"
+
       - name: Run plugin load test (headless startup)
         id: headless-test
         run: bash scripts/run-headless-test.sh

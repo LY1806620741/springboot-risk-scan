@@ -195,6 +195,43 @@ com.jetbrains.ai
 com.intellij.aibot
 com.intellij.ai
 EOF
+
+# ============================================================
+# 自动扫描并禁用 AI / Assistant / Promo 相关插件
+# 原因：headless 沙箱无许可证，AIPromoWindowAdvisor 会 await
+#       LicensingFacade.getInstance() 长达 30s+，重试 5 次后
+#       才放弃，把 180s 超时吃光，LivePlugin 没机会加载完成。
+# 通过扫描 plugin.xml 的 <id> 和 <name> 字段动态发现，避免
+# 硬编码 plugin id 在不同 IDEA 版本间失效。
+# ============================================================
+log_step "Auto-detecting AI/Assistant/Promo plugins to disable"
+AI_HIT_COUNT=0
+while IFS= read -r xml; do
+    [ -z "$xml" ] && continue
+    plugin_id=$(grep -oE '<id>[^<]+</id>' "$xml" 2>/dev/null | head -1 | sed -E 's/<\/?id>//g')
+    plugin_name=$(grep -oE '<name>[^<]+</name>' "$xml" 2>/dev/null | head -1 | sed -E 's/<\/?name>//g')
+    # 命中条件：id 或 name 含 ai/assistant/promo/grazie/code-with-me
+    if echo "$plugin_id $plugin_name" | grep -qiE "(^|[._-])(ai|assistant|promo|grazie|code-with-me)([._-]|$)|aiassistant|aipromo"; then
+        # 保护：不要误禁用 kotlin / maven / gradle / liveplugin 自身
+        if echo "$plugin_id" | grep -qiE "kotlin|maven|gradle|liveplugin|com\.intellij\.modules\."; then
+            log_info "  skip (protected): id=$plugin_id name=$plugin_name"
+            continue
+        fi
+        log_info "  disable: id=$plugin_id name=$plugin_name ($xml)"
+        echo "$plugin_id" >> "$SANDBOX_DIR/config/disabled_plugins.txt"
+        AI_HIT_COUNT=$((AI_HIT_COUNT + 1))
+    fi
+done < <(find "$IDEA_HOME/plugins" -maxdepth 3 -name "plugin.xml" -path "*/META-INF/*" 2>/dev/null)
+log_info "Disabled $AI_HIT_COUNT AI/Assistant/Promo plugin(s)"
+
+# 兜底：常见 AI 插件 id（防止扫描漏掉）
+for fallback_id in com.intellij.ai com.intellij.aiAssistant org.jetbrains.plugins.ai com.jetbrains.ai; do
+    if ! grep -q "^${fallback_id}$" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null; then
+        echo "$fallback_id" >> "$SANDBOX_DIR/config/disabled_plugins.txt"
+        log_info "  added fallback: $fallback_id"
+    fi
+done
+
 log_dump_file "disabled_plugins.txt" "$SANDBOX_DIR/config/disabled_plugins.txt"
 
 # ============================================================
