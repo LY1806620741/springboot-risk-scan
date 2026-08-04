@@ -447,22 +447,74 @@ jobs:
           find "${IDEA_HOME}/plugins" -maxdepth 2 -type d 2>/dev/null | grep -iE "ai|assistant|license|promo" || echo "(none)"
           echo ""
           echo "=== Plugin jars mentioning AIPromo / LicensingFacade ==="
-          # 扫描 lib/*.jar 中是否含相关类，用于确认插件 id
+          # 扫描 plugins/*/*.jar 中是否含相关类，用于确认插件 id
           for jar in $(find "${IDEA_HOME}/plugins" -name "*.jar" 2>/dev/null); do
-            if unzip -l "$jar" 2>/dev/null | grep -qiE "AIPromo|LicensingFacade"; then
+            if unzip -l "$jar" 2>/dev/null | grep -qiE "AIPromo|LicensingFacade|LicenseFacade"; then
               echo "  JAR: $jar"
-              unzip -l "$jar" 2>/dev/null | grep -iE "AIPromo|LicensingFacade" | head -3
+              unzip -l "$jar" 2>/dev/null | grep -iE "AIPromo|LicensingFacade|LicenseFacade" | head -3
             fi
           done
+          echo ""
+          echo "=== Platform lib jars (IDEA_HOME/lib) mentioning AIPromo / LicensingFacade ==="
+          echo "(IDEA 2026.2+ 把 AIPromo/LicensingFacade 移到了平台 JAR 中，而不是插件 JAR)"
+          PLATFORM_HIT=0
+          for jar in $(find "${IDEA_HOME}/lib" -name "*.jar" 2>/dev/null); do
+            if unzip -l "$jar" 2>/dev/null | grep -qiE "AIPromo|LicensingFacade|LicenseFacade"; then
+              echo "  PLATFORM JAR: $jar"
+              unzip -l "$jar" 2>/dev/null | grep -iE "AIPromo|LicensingFacade|LicenseFacade" | head -5
+              PLATFORM_HIT=$((PLATFORM_HIT + 1))
+            fi
+          done
+          if [ "$PLATFORM_HIT" -eq 0 ]; then
+            echo "  (no platform JARs matched — these classes may be in modules/*.jar instead)"
+          fi
+          echo ""
+          echo "=== IDEA_HOME/modules jars (IDEA 2026.2+ 使用模块化目录) mentioning AIPromo / LicensingFacade ==="
+          MODULE_HIT=0
+          for jar in $(find "${IDEA_HOME}/modules" -name "*.jar" 2>/dev/null); do
+            if unzip -l "$jar" 2>/dev/null | grep -qiE "AIPromo|LicensingFacade|LicenseFacade"; then
+              echo "  MODULE JAR: $jar"
+              unzip -l "$jar" 2>/dev/null | grep -iE "AIPromo|LicensingFacade|LicenseFacade" | head -5
+              MODULE_HIT=$((MODULE_HIT + 1))
+            fi
+          done
+          if [ "$MODULE_HIT" -eq 0 ]; then
+            echo "  (no module JARs matched)"
+          fi
+          echo ""
+          echo "=== Class name search across ALL jars (plugin + lib + modules) for license.ui.promo ==="
+          echo "(用户报错的包路径是 com.intellij.license.ui.promo，因此搜索 license/ui/promo)"
+          ALL_HIT=0
+          for jar in $(find "${IDEA_HOME}" -name "*.jar" 2>/dev/null); do
+            if unzip -l "$jar" 2>/dev/null | grep -qiE "license/ui/promo|AIPromoWindowStatistics|AIPromoUtil"; then
+              echo "  JAR: $jar"
+              unzip -l "$jar" 2>/dev/null | grep -iE "license/ui/promo|AIPromoWindowStatistics|AIPromoUtil" | head -5
+              ALL_HIT=$((ALL_HIT + 1))
+            fi
+          done
+          if [ "$ALL_HIT" -eq 0 ]; then
+            echo "  (no JARs matched license/ui/promo — classes may be in app.jar or named differently)"
+          fi
           echo ""
           echo "=== Current disabled_plugins.txt in sandbox ==="
           cat "${SANDBOX_DIR}/config/disabled_plugins.txt" 2>/dev/null || echo "(not yet created)"
           echo ""
-          echo "=== JVM system properties relevant to AI / license / promo ==="
-          echo "(这些属性需要在 run-headless-test.sh 中通过 -D 传入)"
+          echo "=== Complete list of JVM system properties relevant to AI / license / promo ==="
+          echo "(这些属性需要在 run-headless-test.sh / run-integration-test.sh 中通过 -D 传入)"
           echo "  -Dai.promo.window.disabled=true"
           echo "  -Djb.consents.config.enabled=false"
           echo "  -Didea.license.check=false"
+          echo "  -Djb.lifecycle.tracker.enabled=false"
+          echo "  -Dcom.intellij.license.check.skip=true"
+          echo "  -Dlicense.promo.disabled=true"
+          echo "  -Djb.license.promo.disabled=true"
+          echo "  -Dcom.jetbrains.license.promo.disabled=true"
+          echo "  -Djb.license.fast.fail=true"
+          echo "  -Djb.license.ui.promo.disabled=true"
+          echo "  -Djb.promo.sdk.disabled=true"
+          echo "  -Dai.promo.disabled=true"
+          echo "  -Didea.promo.disabled=true"
+          echo "  -Dpromo.window.disabled=true"
 
       - name: Run plugin load test (headless startup)
         id: headless-test
