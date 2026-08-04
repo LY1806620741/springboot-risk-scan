@@ -210,7 +210,7 @@ jobs:
       packages: read
     # 直接使用预装 IDEA 的容器镜像
     container:
-      image: ${{ env.GHCR_IMAGE }}:${{ needs.ensure-image.outputs.image-tag }}
+      image: ghcr.io/ly1806620741/springboot-risk-scan/idea-sandbox:${{ needs.ensure-image.outputs.image-tag }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
