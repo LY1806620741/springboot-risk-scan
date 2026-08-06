@@ -210,38 +210,83 @@ EOF
 # 原因：headless 沙箱无许可证，AIPromoWindowAdvisor 会 await
 #       LicensingFacade.getInstance() 长达 30s+，重试 5 次后
 #       才放弃，把 180s 超时吃光，LivePlugin 没机会加载完成。
-# 通过扫描 plugin.xml 的 <id> 和 <name> 字段动态发现，避免
-# 硬编码 plugin id 在不同 IDEA 版本间失效。
-# 注意：IDEA 2026.2+ 的 AIPromoWindowStatistics / AIPromoUtil /
-#       LicensingFacade 在 com.intellij.license 插件中（路径是
-#       license.ui.promo），不在 ai 插件中。所以必须匹配 license。
+# 两步检测：
+#   1) 目录名/id/name 关键字匹配（ai/assistant/promo/license/grazie/llm/fullline ...）
+#   2) JAR 级扫描：直接检测包含 AIPromoWindowAdvisor / AIPromoUtil /
+#      LicensingFacade 类的 JAR，定位其所属插件并禁用。这是 IDEA 2026.2+
+#      最可靠的方式——AIPromo 类从 license 插件迁移到了 fullLine 等
+#      插件的 llmInstaller.ui.promo2 包下，仅靠名字匹配会漏判。
 # ============================================================
 log_step "Auto-detecting AI/Assistant/Promo/License plugins to disable"
+
+is_protected_plugin() {
+    local pid="$1"
+    echo "$pid" | grep -qiE "^(org\.jetbrains\.kotlin|org\.jetbrains\.maven|org\.jetbrains\.gradle|.*liveplugin.*|com\.intellij\.maven\.errorProne\.compiler|com\.intellij\.java|com\.intellij\.javascript|com\.intellij\.platform|com\.intellij\.ui)$"
+}
+
+is_already_disabled() {
+    local pid="$1"
+    grep -q "^${pid}$" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null
+}
+
+disable_plugin_by_id() {
+    local pid="$1" reason="$2"
+    if [ -z "$pid" ]; then return; fi
+    if is_protected_plugin "$pid"; then
+        log_info "  skip (protected): id=$pid reason=$reason"
+        return
+    fi
+    if is_already_disabled "$pid"; then
+        log_info "  already disabled: id=$pid ($reason)"
+        return
+    fi
+    log_info "  disable: id=$pid ($reason)"
+    echo "$pid" >> "$SANDBOX_DIR/config/disabled_plugins.txt"
+    AI_HIT_COUNT=$((AI_HIT_COUNT + 1))
+}
+
+# ---- Pass 1: 关键字匹配 plugin.xml 的 <id>/<name> ----
 AI_HIT_COUNT=0
+KEYWORD_REGEX="(^|[._-])(ai|assistant|promo|grazie|code-with-me|license|llm|fullline|featuresTrainer)([._-]|$)|aiassistant|aipromo|licensingfacade|llminstaller"
 while IFS= read -r xml; do
     [ -z "$xml" ] && continue
     plugin_id=$(grep -oE '<id>[^<]+</id>' "$xml" 2>/dev/null | head -1 | sed -E 's/<\/?id>//g')
     plugin_name=$(grep -oE '<name>[^<]+</name>' "$xml" 2>/dev/null | head -1 | sed -E 's/<\/?name>//g')
-    # 命中条件：id 或 name 含 ai/assistant/promo/grazie/code-with-me/license
-    # IDEA 2026.2+ 的 AIPromo/LicensingFacade 在 com.intellij.license 插件内，
-    # 所以必须把 license 也加入匹配词。
-    if echo "$plugin_id $plugin_name" | grep -qiE "(^|[._-])(ai|assistant|promo|grazie|code-with-me|license)([._-]|$)|aiassistant|aipromo|licensingfacade"; then
-        # 保护：不要误禁用 kotlin / maven / gradle / liveplugin 自身
-        # 注意："com.intellij.modules.*" 是 IDEA 2026.2+ 的模块依赖，不是插件 id，
-        # 所以保护条件改为精确匹配，避免把含 "license" 的合法插件漏掉。
-        if echo "$plugin_id" | grep -qiE "^(org\.jetbrains\.kotlin|org\.jetbrains\.maven|org\.jetbrains\.gradle|.*liveplugin.*|com\.intellij\.maven\.errorProne\.compiler)$"; then
-            log_info "  skip (protected): id=$plugin_id name=$plugin_name"
-            continue
-        fi
-        log_info "  disable: id=$plugin_id name=$plugin_name ($xml)"
-        echo "$plugin_id" >> "$SANDBOX_DIR/config/disabled_plugins.txt"
-        AI_HIT_COUNT=$((AI_HIT_COUNT + 1))
+    plugin_dir_name=$(basename "$(dirname "$(dirname "$xml")")")
+    combined="$plugin_id $plugin_name $plugin_dir_name"
+    if echo "$combined" | grep -qiE "$KEYWORD_REGEX"; then
+        disable_plugin_by_id "$plugin_id" "keyword-match(dir=$plugin_dir_name)"
     fi
 done < <(find "$IDEA_HOME/plugins" -maxdepth 3 -name "plugin.xml" -path "*/META-INF/*" 2>/dev/null)
-log_info "Disabled $AI_HIT_COUNT AI/Assistant/Promo/License plugin(s)"
+
+# ---- Pass 2: JAR 级扫描 — 直接按类定位包含阻塞类的插件 ----
+# 这是 IDEA 2026.2+ 中最可靠的检测方式：
+#   AIPromoWindowAdvisor / AIPromoUtil 可能位于 fullLine、featuresTrainer、
+#   license 等不同插件中（不同版本包路径不同，如 llmInstaller.ui.promo2）。
+# 通过扫描 JAR 中的类，直接定位所属插件并禁用。
+log_info "Scanning plugin JARs for AIPromo / LicensingFacade blocker classes..."
+JAR_SCAN_HIT=0
+# 要检测的"危险类"关键字（小写匹配）
+BLOCKER_CLASS_PATTERN="aipromowindowadvisor|aipromowindowstatistics|aipromoutil|aipromolicensestatelistener|licensingfacade"
+for jar in $(find "$IDEA_HOME/plugins" -name "*.jar" 2>/dev/null); do
+    if unzip -l "$jar" 2>/dev/null | grep -qiE "$BLOCKER_CLASS_PATTERN"; then
+        plugin_dir=$(basename "$(dirname "$(dirname "$jar")")")
+        plugin_xml=$(find "$IDEA_HOME/plugins/$plugin_dir" -name "plugin.xml" -path "*/META-INF/*" 2>/dev/null | head -1)
+        if [ -n "$plugin_xml" ]; then
+            pid=$(grep -oE '<id>[^<]+</id>' "$plugin_xml" 2>/dev/null | head -1 | sed -E 's/<\/?id>//g')
+            log_info "  HIT JAR: $jar  →  plugin_dir=$plugin_dir  plugin_id=$pid"
+            disable_plugin_by_id "$pid" "jar-scan($plugin_dir)"
+            JAR_SCAN_HIT=$((JAR_SCAN_HIT + 1))
+        else
+            log_warn "  HIT JAR but no plugin.xml found: $jar (plugin_dir=$plugin_dir)"
+        fi
+    fi
+done
+log_info "Pass1 keyword-disabled=$AI_HIT_COUNT  Pass2 jar-scan-disabled=$JAR_SCAN_HIT"
 
 # 兜底：常见 AI / License / Promo 插件 id（防止扫描漏掉）
-# IDEA 2026.2+ 把 AIPromo 和 LicensingFacade 放在 com.intellij.license 插件中
+# IDEA 2026.2+ 把 AIPromo/LicensingFacade 分散在 com.intellij.license、
+# fullLine、featuresTrainer 等插件中（不同版本路径不同）。
 for fallback_id in \
     com.intellij.ai \
     com.intellij.aiAssistant \
@@ -260,7 +305,16 @@ for fallback_id in \
     com.intellij.ai.promo \
     com.intellij.jb.consents \
     com.intellij.consents \
-    com.intellij.lifecycle.tracker; do
+    com.intellij.lifecycle.tracker \
+    com.intellij.fullLine \
+    com.intellij.full.line \
+    com.intellij.llmInstaller \
+    com.intellij.featuresTrainer \
+    com.intellij.features.trainer \
+    com.jetbrains.grazie \
+    com.intellij.grazie \
+    com.intellij.codeWithMe \
+    com.intellij.remote-dev-server; do
     if ! grep -q "^${fallback_id}$" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null; then
         echo "$fallback_id" >> "$SANDBOX_DIR/config/disabled_plugins.txt"
         log_info "  added fallback: $fallback_id"
