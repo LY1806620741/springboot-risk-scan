@@ -52,6 +52,13 @@
                         <configuration>
                             <mainClass>com.riskscan.core.TestRunner</mainClass>
                             <classpathScope>test</classpathScope>
+                            <workingDirectory>${project.basedir}</workingDirectory>
+                            <systemProperties>
+                                <systemProperty>
+                                    <key>testClassesDir</key>
+                                    <value>${project.basedir}/target/test-classes</value>
+                                </systemProperty>
+                            </systemProperties>
                         </configuration>
                     </execution>
                 </executions>

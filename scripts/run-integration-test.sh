@@ -331,6 +331,21 @@ TEST_PLUGIN_EOF
 
 log_info "plugin.kts created ($(wc -c < "$TEST_PLUGIN_DIR/plugin.kts") bytes)"
 
+# ---- 移除 concurrency-analyzer UI 插件，防止干扰 ----
+# setup-sandbox.sh 部署了 concurrency-analyzer（UI 版），
+# 其 plugin.kts 在加载时调用 show() 会在无头模式下抛异常，
+# 导致 LivePlugin 中止加载后续插件（包括 ci-test-runner）。
+# integration test 只需要 ci-test-runner，不需要 UI 插件。
+log_step "Removing concurrency-analyzer UI plugin to prevent interference"
+UI_PLUGIN_DIR="$SANDBOX_DIR/config/live-plugins/concurrency-analyzer"
+if [ -d "$UI_PLUGIN_DIR" ]; then
+    log_info "Removing $UI_PLUGIN_DIR ..."
+    rm -rf "$UI_PLUGIN_DIR"
+    log_info "UI plugin removed successfully"
+else
+    log_info "No concurrency-analyzer UI plugin found (ok)"
+fi
+
 # ---- 验证 ci-test-runner 部署 ----
 log_step "Verifying ci-test-runner deployment"
 log_info "ci-test-runner files:"
