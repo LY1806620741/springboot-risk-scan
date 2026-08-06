@@ -1012,5 +1012,38 @@ fun registerActions() {
     }
 }
 
-registerActions()
-show("Concurrency Analyzer Loaded")
+// ---- Top-level initialisation (runs when LivePlugin loads this script) ----
+// registerActions() is safe in headless mode; ActionManager.getInstance()
+// always returns a non-null instance even without a project.
+try {
+    registerActions()
+} catch (_: Exception) {
+    // headless mode or no project yet: registration may fail silently
+}
+
+// show() is a suspend function AND requires a UI environment.
+// In CI (headless, no real display, no opened project) it would throw
+// at runtime and abort LivePlugin's plugin loading loop, preventing the
+// subsequent ci-test-runner plugin from being executed.
+//
+// Strategy: skip show() entirely when the graphics environment reports
+// headless, or wrap it in invokeLater with a defensive try-catch so
+// that any late UI failure remains silent.
+val headlessEnv = try {
+    java.awt.GraphicsEnvironment.isHeadless()
+} catch (_: Exception) {
+    true // cannot determine → assume headless to be safe
+}
+if (!headlessEnv) {
+    try {
+        ApplicationManager.getApplication().invokeLater {
+            try {
+                show("Concurrency Analyzer Loaded")
+            } catch (_: Throwable) {
+                // UI not available yet (no project, no frame): ignore
+            }
+        }
+    } catch (_: Throwable) {
+        // invokeLater itself can fail very early in startup; ignore
+    }
+}
