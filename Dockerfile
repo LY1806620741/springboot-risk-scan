@@ -112,7 +112,7 @@ RUN mkdir -p /opt/idea-sandbox/config \
              /opt/idea-sandbox/log \
              /workspace
 
-# 配置 IDEA 启动时不显示提示、接受隐私政策
+# 配置 IDEA 启动时不显示提示、接受隐私政策、跳过许可证检查
 RUN mkdir -p /opt/idea-sandbox/config/options \
     && cat > /opt/idea-sandbox/config/options/other.xml << 'EOF'
 <application>
@@ -121,6 +121,24 @@ RUN mkdir -p /opt/idea-sandbox/config/options \
   </component>
   <component name="PrivacyPolicy">
     <option name="accepted" value="true" />
+  </component>
+  <component name="LicenseSettings">
+    <option name="licenseCheckEnabled" value="false" />
+    <option name="temporaryLicense" value="true" />
+    <option name="licenseExpirationDate" value="2099-12-31" />
+  </component>
+</application>
+EOF
+
+# 配置 JetBrains 账户以绕过 IDEA 2026.2+ 许可证检查
+RUN cat > /opt/idea-sandbox/config/options/jetbrains-account.xml << 'EOF'
+<application>
+  <component name="JetBrainsAccount">
+    <option name="accountEmail" value="ci@example.com" />
+    <option name="accountId" value="ci-account-00000000-0000-0000-0000-000000000000" />
+    <option name="isLoggedIn" value="true" />
+    <option name="licenseeId" value="ci-licensee-000000000000" />
+    <option name="isLicenseAgreed" value="true" />
   </component>
 </application>
 EOF
@@ -148,6 +166,39 @@ RUN cat > /opt/idea-sandbox/config/options/trusted-paths.xml << 'EOF'
     </option>
   </component>
 </application>
+EOF
+
+# 预创建 idea.properties，抑制 AIPromo / LicensingFacade（IDEA 2026.2+）
+# 这些属性在 setup-sandbox.sh 中会被覆盖/补充，这里作为镜像级默认值
+RUN cat > /opt/idea-sandbox/config/idea.properties << 'EOF'
+idea.headless.environment=true
+idea.suppress.statistics.report=true
+idea.license.check=false
+ai.promo.window.disabled=true
+jb.promo.disabled=true
+jb.consents.config.enabled=false
+jb.lifecycle.tracker.enabled=false
+com.intellij.license.check.skip=true
+license.promo.disabled=true
+jb.license.promo.disabled=true
+com.jetbrains.license.promo.disabled=true
+idea.platform.license.check.enabled=false
+com.intellij.platform.license.promo.disabled=true
+jb.license.fast.fail=true
+com.intellij.license.fast.fail=true
+jb.license.ui.promo.disabled=true
+com.intellij.license.ui.promo.disabled=true
+jb.promo.sdk.disabled=true
+ai.promo.disabled=true
+idea.promo.disabled=true
+promo.window.disabled=true
+ide.show.tips.on.startup=false
+idea.trust.disabled=true
+idea.license.validation.skip=true
+idea.license.update.skip=true
+idea.license.auto.check.skip=true
+com.intellij.license.check.disabled=true
+jetbrains.account.login.skip=true
 EOF
 
 ENV PATH="${IDEA_HOME}/bin:${JAVA_HOME}/bin:${PATH}"

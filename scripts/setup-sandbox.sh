@@ -170,6 +170,37 @@ idea.config.path=$SANDBOX_DIR/config
 idea.system.path=$SANDBOX_DIR/system
 idea.plugins.path=$SANDBOX_DIR/plugins
 idea.log.path=$SANDBOX_DIR/log
+
+# Suppress AIPromo / LicensingFacade in headless CI (IDEA 2026.2+)
+# These match the -D JVM arguments passed in run-headless-test.sh / run-integration-test.sh
+idea.headless.environment=true
+idea.suppress.statistics.report=true
+idea.license.check=false
+idea.trust.disabled=true
+ai.promo.window.disabled=true
+jb.promo.disabled=true
+jb.consents.config.enabled=false
+jb.lifecycle.tracker.enabled=false
+com.intellij.license.check.skip=true
+license.promo.disabled=true
+jb.license.promo.disabled=true
+com.jetbrains.license.promo.disabled=true
+idea.platform.license.check.enabled=false
+com.intellij.platform.license.promo.disabled=true
+jb.license.fast.fail=true
+com.intellij.license.fast.fail=true
+jb.license.ui.promo.disabled=true
+com.intellij.license.ui.promo.disabled=true
+jb.promo.sdk.disabled=true
+ai.promo.disabled=true
+idea.promo.disabled=true
+promo.window.disabled=true
+ide.show.tips.on.startup=false
+idea.license.validation.skip=true
+idea.license.update.skip=true
+idea.license.auto.check.skip=true
+com.intellij.license.check.disabled=true
+jetbrains.account.login.skip=true
 EOF
 log_info "idea.properties written:"
 cat "$SANDBOX_DIR/config/idea.properties"
@@ -264,6 +295,8 @@ done < <(find "$IDEA_HOME/plugins" -maxdepth 3 -name "plugin.xml" -path "*/META-
 #   AIPromoWindowAdvisor / AIPromoUtil 可能位于 fullLine、featuresTrainer、
 #   license 等不同插件中（不同版本包路径不同，如 llmInstaller.ui.promo2）。
 # 通过扫描 JAR 中的类，直接定位所属插件并禁用。
+# 注意：IDEA 2026.2+ 的 plugin.xml 可能嵌在 JAR 内部（META-INF/plugin.xml），
+# 而不是作为独立文件存在。需要用 unzip -p 提取。
 log_info "Scanning plugin JARs for AIPromo / LicensingFacade blocker classes..."
 JAR_SCAN_HIT=0
 # 要检测的"危险类"关键字（小写匹配）
@@ -271,14 +304,28 @@ BLOCKER_CLASS_PATTERN="aipromowindowadvisor|aipromowindowstatistics|aipromoutil|
 for jar in $(find "$IDEA_HOME/plugins" -name "*.jar" 2>/dev/null); do
     if unzip -l "$jar" 2>/dev/null | grep -qiE "$BLOCKER_CLASS_PATTERN"; then
         plugin_dir=$(basename "$(dirname "$(dirname "$jar")")")
+        pid=""
+        # 先尝试作为独立文件查找
         plugin_xml=$(find "$IDEA_HOME/plugins/$plugin_dir" -name "plugin.xml" -path "*/META-INF/*" 2>/dev/null | head -1)
-        if [ -n "$plugin_xml" ]; then
+        if [ -n "$plugin_xml" ] && [ -f "$plugin_xml" ]; then
             pid=$(grep -oE '<id>[^<]+</id>' "$plugin_xml" 2>/dev/null | head -1 | sed -E 's/<\/?id>//g')
+        fi
+        # 如果没找到，尝试从 JAR 内部提取 META-INF/plugin.xml
+        if [ -z "$pid" ]; then
+            plugin_xml_content=$(unzip -p "$jar" META-INF/plugin.xml 2>/dev/null)
+            if [ -n "$plugin_xml_content" ]; then
+                pid=$(echo "$plugin_xml_content" | grep -oE '<id>[^<]+</id>' 2>/dev/null | head -1 | sed -E 's/<\/?id>//g')
+                if [ -n "$pid" ]; then
+                    log_info "  Extracted plugin.xml from JAR: $jar  →  plugin_id=$pid"
+                fi
+            fi
+        fi
+        if [ -n "$pid" ]; then
             log_info "  HIT JAR: $jar  →  plugin_dir=$plugin_dir  plugin_id=$pid"
             disable_plugin_by_id "$pid" "jar-scan($plugin_dir)"
             JAR_SCAN_HIT=$((JAR_SCAN_HIT + 1))
         else
-            log_warn "  HIT JAR but no plugin.xml found: $jar (plugin_dir=$plugin_dir)"
+            log_warn "  HIT JAR but no plugin.xml found (external or inside JAR): $jar (plugin_dir=$plugin_dir)"
         fi
     fi
 done
@@ -367,6 +414,47 @@ cat > "$SANDBOX_DIR/config/options/trusted-paths.xml" << 'EOF'
 </application>
 EOF
 log_dump_file "trusted-paths.xml" "$SANDBOX_DIR/config/options/trusted-paths.xml"
+
+# ---- 配置 JetBrains 账户/许可证以绕过许可证检查 ----
+# IDEA 2026.2+ 在打开项目时会检查许可证，如果没有有效许可证会触发 AIPromo。
+# 通过创建一个最小化的 JetBrains 账户配置，可能绕过或跳过许可证检查。
+log_step "Writing JetBrains account configuration"
+mkdir -p "$SANDBOX_DIR/config/options"
+cat > "$SANDBOX_DIR/config/options/jetbrains-account.xml" << 'XMLEOF'
+<application>
+  <component name="JetBrainsAccount">
+    <option name="accountEmail" value="ci@example.com" />
+    <option name="accountId" value="ci-account-00000000-0000-0000-0000-000000000000" />
+    <option name="isLoggedIn" value="true" />
+    <option name="licenseeId" value="ci-licensee-000000000000" />
+    <option name="isLicenseAgreed" value="true" />
+  </component>
+</application>
+XMLEOF
+
+# 同时更新 other.xml 中的许可证相关设置
+if [ -f "$SANDBOX_DIR/config/options/other.xml" ]; then
+    log_info "Updating existing other.xml with license suppression settings"
+else
+    log_info "Creating new other.xml with license suppression settings"
+fi
+cat > "$SANDBOX_DIR/config/options/other.xml" << 'XMLEOF'
+<application>
+  <component name="GeneralSettings">
+    <option name="showTipsOnStartup" value="false" />
+  </component>
+  <component name="PrivacyPolicy">
+    <option name="accepted" value="true" />
+  </component>
+  <component name="LicenseSettings">
+    <option name="licenseCheckEnabled" value="false" />
+    <option name="temporaryLicense" value="true" />
+    <option name="licenseExpirationDate" value="2099-12-31" />
+  </component>
+</application>
+XMLEOF
+log_dump_file "jetbrains-account.xml" "$SANDBOX_DIR/config/options/jetbrains-account.xml"
+log_dump_file "other.xml" "$SANDBOX_DIR/config/options/other.xml"
 
 # ---- 磁盘空间后诊断 ----
 log_step "Disk space after setup"

@@ -396,6 +396,8 @@ echo "    -Didea.plugins.path=$SANDBOX_DIR/plugins \\"
 echo "    -Didea.log.path=$SANDBOX_DIR/log \\"
 echo "    -Djava.awt.headless=false \\"
 echo "    -Didea.trust.disabled=true \\"
+echo "    -Didea.headless.environment=true \\"
+echo "    -Didea.suppress.statistics.report=true \\"
 echo "    -Dliveplugin.runAllPluginsOnStartup=true \\"
 echo "    -Dai.promo.window.disabled=true \\"
 echo "    -Djb.promo.disabled=true \\"
@@ -415,7 +417,12 @@ echo "    -Dcom.intellij.license.ui.promo.disabled=true \\"
 echo "    -Djb.promo.sdk.disabled=true \\"
 echo "    -Dai.promo.disabled=true \\"
 echo "    -Didea.promo.disabled=true \\"
-echo "    -Dpromo.window.disabled=true"
+echo "    -Dpromo.window.disabled=true \\"
+echo "    -Didea.license.validation.skip=true \\"
+echo "    -Didea.license.update.skip=true \\"
+echo "    -Didea.license.auto.check.skip=true \\"
+echo "    -Dcom.intellij.license.check.disabled=true \\"
+echo "    -Djetbrains.account.login.skip=true"
 
 START_TIME=$(date +%s)
 
@@ -435,6 +442,8 @@ START_TIME=$(date +%s)
     -Didea.log.path="$SANDBOX_DIR/log" \
     -Djava.awt.headless=false \
     -Didea.trust.disabled=true \
+    -Didea.headless.environment=true \
+    -Didea.suppress.statistics.report=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
     -Didea.ProcessCanceledException=disabled \
     -Dai.promo.window.disabled=true \
@@ -458,6 +467,11 @@ START_TIME=$(date +%s)
     -Dai.promo.disabled=true \
     -Didea.promo.disabled=true \
     -Dpromo.window.disabled=true \
+    -Didea.license.validation.skip=true \
+    -Didea.license.update.skip=true \
+    -Didea.license.auto.check.skip=true \
+    -Dcom.intellij.license.check.disabled=true \
+    -Djetbrains.account.login.skip=true \
     > /tmp/idea-integration-stdout.log 2>&1 &
 
 IDEA_PID=$!
@@ -552,12 +566,14 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
     fi
 
     # ---- 早失败检测 3: AIPromo / LicensingFacade 阻塞 ----
-    # IDEA 2026.2+ 把 AIPromoWindowStatistics/AIPromoUtil/LicensingFacade 放在
+    # IDEA 2026.2+ 把 AIPromoWindowAdvisor / AIPromoUtil / LicensingFacade 放在
     # com.intellij.license 插件中。如果禁用插件失败或抑制属性不生效，
     # AIPromo 会循环 await LicensingFacade.getInstance()（每次 30s+），
-    # 导致 600s 超时。检测到 3 次以上 await 立即失败。
-    if (( ELAPSED > 40 )); then
-        AIPROMO_AWAIT_COUNT=$(grep -c "awaiting LicensingFacade\|LicenseFacadeFail\|AIPromoWindowStatistics" "$LOG_FILE" 2>/dev/null || true)
+    # 导致 600s 超时。检测到明确的阻塞迹象立即失败。
+    # 注意：AIPromoWindowStatistics 类加载本身不代表阻塞，只有
+    # "awaiting LicensingFacade" / "Verdict calculation took too long" 才是可靠信号。
+    if (( ELAPSED > 60 )); then
+        AIPROMO_AWAIT_COUNT=$(grep -c "awaiting LicensingFacade\|LicenseFacadeFail\|Verdict calculation took too long" "$LOG_FILE" 2>/dev/null || true)
         AIPROMO_AWAIT_COUNT=$(trim_num "${AIPROMO_AWAIT_COUNT:-0}")
         case "$AIPROMO_AWAIT_COUNT" in
             ''|*[!0-9]*) AIPROMO_AWAIT_COUNT=0 ;;
@@ -570,7 +586,7 @@ while [ $(( $(date +%s) - START_TIME )) -lt $TIMEOUT_SECONDS ]; do
             log_info "    2. -Dlicense.promo.disabled / -Djb.license.promo.disabled 是否传入"
             log_info "    3. IDEA 2026.2+ 可能使用了新的插件 id，需要补充到禁用列表"
             log_info "  相关日志行："
-            grep -i "AIPromo\|LicensingFacade\|LicenseFacade\|Verdict calculation\|promo.*window" "$LOG_FILE" 2>/dev/null | head -15 || true
+            grep -i "awaiting.*LicensingFacade\|LicenseFacadeFail\|Verdict calculation" "$LOG_FILE" 2>/dev/null | head -15 || true
             ERROR_OCCURRED=true
             break
         fi

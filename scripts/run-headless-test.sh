@@ -174,6 +174,8 @@ echo "    -Didea.plugins.path=$SANDBOX_DIR/plugins \\"
 echo "    -Didea.log.path=$SANDBOX_DIR/log \\"
 echo "    -Djava.awt.headless=false \\"
 echo "    -Didea.trust.disabled=true \\"
+echo "    -Didea.headless.environment=true \\"
+echo "    -Didea.suppress.statistics.report=true \\"
 echo "    -Dliveplugin.runAllPluginsOnStartup=true \\"
 echo "    -Didea.ProcessCanceledException=disabled \\"
 echo "    -Dai.promo.window.disabled=true \\"
@@ -195,7 +197,12 @@ echo "    -Dcom.intellij.license.ui.promo.disabled=true \\"
 echo "    -Djb.promo.sdk.disabled=true \\"
 echo "    -Dai.promo.disabled=true \\"
 echo "    -Didea.promo.disabled=true \\"
-echo "    -Dpromo.window.disabled=true"
+echo "    -Dpromo.window.disabled=true \\"
+echo "    -Didea.license.validation.skip=true \\"
+echo "    -Didea.license.update.skip=true \\"
+echo "    -Didea.license.auto.check.skip=true \\"
+echo "    -Dcom.intellij.license.check.disabled=true \\"
+echo "    -Djetbrains.account.login.skip=true"
 
 START_TIME=$(date +%s)
 
@@ -242,6 +249,11 @@ START_TIME=$(date +%s)
     -Dai.promo.disabled=true \
     -Didea.promo.disabled=true \
     -Dpromo.window.disabled=true \
+    -Didea.license.validation.skip=true \
+    -Didea.license.update.skip=true \
+    -Didea.license.auto.check.skip=true \
+    -Dcom.intellij.license.check.disabled=true \
+    -Djetbrains.account.login.skip=true \
     > /tmp/idea-stdout.log 2>&1 &
 
 IDEA_PID=$!
