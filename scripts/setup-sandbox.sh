@@ -454,6 +454,9 @@ BLOCKER_PATTERNS=(
     "aipromolicensestatelistener"
     "licensingfacade"
     "licensefacade"
+    "aipromowindowadvisorpreheat"
+    "promo2"
+    "llminstaller"
 )
 
 # 直接按已知类路径检查（比 grep 列表更快）
@@ -464,6 +467,20 @@ BLOCKER_CLASS_PATHS=(
     "com/intellij/license/ui/promo/AIPromoLicenseStateListener.class"
     "com/intellij/license/LicensingFacade.class"
     "com/intellij/license/LicenseFacade.class"
+    "com/intellij/ui/LicensingFacade.class"
+    "com/intellij/llmInstaller/ui/promo2/AIPromoWindowAdvisorPreheat.class"
+)
+
+# 用于移除内部类的前缀列表（移除与此前缀匹配的所有文件）
+BLOCKER_CLASS_PREFIXES=(
+    "com/intellij/license/ui/promo/AIPromoWindowAdvisor"
+    "com/intellij/license/ui/promo/AIPromoWindowStatistics"
+    "com/intellij/license/ui/promo/AIPromoUtil"
+    "com/intellij/license/ui/promo/AIPromoLicenseStateListener"
+    "com/intellij/license/LicensingFacade"
+    "com/intellij/license/LicenseFacade"
+    "com/intellij/ui/LicensingFacade"
+    "com/intellij/llmInstaller/ui/promo2/AIPromoWindowAdvisorPreheat"
 )
 
 # 搜索所有可能的 JAR 位置（含 IDEA 根目录和 boot 目录）
@@ -560,24 +577,36 @@ patch_single_jar() {
 
     # 收集要移除的类文件路径
     declare -A to_remove
+
+    # 方式1: 通过 grep pattern 匹配
     for pattern in "${BLOCKER_PATTERNS[@]}"; do
-        while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            local entry
-            entry=$(echo "$line" | awk '{$1=$2=$3=""; print}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            [ -z "$entry" ] && continue
-            local fs_entry="${entry#/}"
+        while IFS= read -r fs_entry; do
+            [ -z "$fs_entry" ] && continue
             if [ -f "$temp_dir/$fs_entry" ]; then
                 to_remove["$fs_entry"]=1
             fi
-        done < <(run_with_timeout 30 $UNZIP_TOOL -l "$jar" 2>/dev/null | grep -i "$pattern" || true)
+        done < <(run_with_timeout 30 $UNZIP_TOOL -l "$jar" 2>/dev/null | grep -i "$pattern" | awk '{print $NF}' || true)
     done
 
-    # 也用直接路径检查
+    # 方式2: 通过直接路径匹配
     for class_path in "${BLOCKER_CLASS_PATHS[@]}"; do
         local fs_entry="${class_path#/}"
         if [ -f "$temp_dir/$fs_entry" ]; then
             to_remove["$fs_entry"]=1
+        fi
+    done
+
+    # 方式3: 通过前缀匹配（捕获内部类 $xxx.class）
+    for prefix in "${BLOCKER_CLASS_PREFIXES[@]}"; do
+        local prefix_dir
+        prefix_dir=$(dirname "$temp_dir/$prefix")
+        if [ -d "$prefix_dir" ]; then
+            while IFS= read -r fs_entry; do
+                [ -z "$fs_entry" ] && continue
+                if [ -f "$temp_dir/$fs_entry" ]; then
+                    to_remove["$fs_entry"]=1
+                fi
+            done < <(find "$temp_dir" -path "${temp_dir}/${prefix}*" -name "*.class" 2>/dev/null | sed "s|$temp_dir/||" || true)
         fi
     done
 
