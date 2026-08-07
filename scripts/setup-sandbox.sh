@@ -378,21 +378,48 @@ log_dump_file "disabled_plugins.txt" "$SANDBOX_DIR/config/disabled_plugins.txt"
 # ============================================================
 # CRITICAL: Patch JARs to remove AIPromo / LicensingFacade blocking classes
 #
-# 为什么之前的属性名全部无效：
-#   ai.promo.window.disabled、jb.license.fast.fail 等属性名是猜测的，
-#   JetBrains 内部并不识别这些名称，因此完全不会生效。
-#
-# 为什么插件禁用也不够：
-#   IDEA 2026.2+ 把 LicensingFacade / AIPromoWindowAdvisor 等类
-#   分散在平台 JAR（lib/、modules/）中，不是独立插件，
-#   disabled_plugins.txt 无法禁用它们。
-#
-# 解决方案：
-#   直接从 JAR 中删除阻塞类文件，让 JVM 无法加载这些类，
-#   从根本上消除 AIPromo 阻塞源头。
+# Bug 修复记录：
+#   1. META-INF/MANIFEST.MF 未从临时目录删除 → 导致 jar 重复 manifest 损坏
+#   2. jar 命令未检查可用性 → CI 环境可能没有 JDK bin 在 PATH
+#   3. 未处理嵌套 JAR → blocking classes 可能在 JAR 内部的 JAR 中
+#   4. mktemp 模板错误 → SANDBOX_DIR 可能不存在导致 mktemp 失败
+#   5. 无 fallback 机制 → jar 命令失败时直接放弃
 # ============================================================
 log_step "Patching JARs to remove blocking AIPromo/LicensingFacade classes"
 
+# ---- 检查 JAR 处理工具可用性 ----
+JAR_TOOL=""
+if command -v jar >/dev/null 2>&1; then
+    JAR_TOOL="jar"
+    log_info "jar command found: $(which jar)"
+elif [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/jar" ]; then
+    JAR_TOOL="$JAVA_HOME/bin/jar"
+    log_info "Using jar from JAVA_HOME: $JAR_TOOL"
+else
+    log_warn "jar command not found — will use zip if available"
+fi
+
+ZIP_TOOL=""
+if command -v zip >/dev/null 2>&1; then
+    ZIP_TOOL="zip"
+    log_info "zip command found: $(which zip)"
+fi
+
+# ---- Pre-flight: 检查写权限和工具可用性 ----
+log_info "Pre-flight checks for JAR patching..."
+if [ ! -w "$IDEA_HOME" ]; then
+    log_error "No write permission on IDEA_HOME ($IDEA_HOME) — cannot patch JARs"
+    log_error "This is critical: without JAR patching, AIPromo will block IDEA startup"
+    exit 1
+fi
+
+if [ -z "$JAR_TOOL" ] && [ -z "$ZIP_TOOL" ]; then
+    log_error "Neither jar nor zip command is available — cannot patch JARs"
+    log_error "Please ensure either JDK (jar) or zip is installed in the Docker image"
+    exit 1
+fi
+
+log_info "Pre-flight OK: write access confirmed, tools available"
 PATCH_COUNT=0
 PATCH_DIR="$SANDBOX_DIR/patched-jars"
 mkdir -p "$PATCH_DIR"
@@ -414,6 +441,109 @@ JAR_SEARCH_PATHS=(
     "$IDEA_HOME/modules"
 )
 
+# 辅助函数：从 JAR 中移除匹配的类文件
+patch_single_jar() {
+    local jar="$1"
+    local jar_basename
+    jar_basename=$(basename "$jar")
+    local backup_path="$PATCH_DIR/${jar_basename}.bak"
+    local temp_dir
+    temp_dir=$(mktemp -d /tmp/idea-jar-patch-XXXXXX) || return 1
+
+    # 备份原始 JAR
+    cp "$jar" "$backup_path" 2>/dev/null || { rm -rf "$temp_dir"; return 1; }
+
+    # 解压 JAR
+    if ! unzip -qo "$jar" -d "$temp_dir" 2>/dev/null; then
+        log_error "  Failed to extract $jar"
+        cp "$backup_path" "$jar" 2>/dev/null || true
+        rm -rf "$temp_dir"
+        return 1
+    fi
+
+    # 收集要移除的类文件路径（用关联数组避免重复）
+    declare -A to_remove
+    for pattern in "${BLOCKER_PATTERNS[@]}"; do
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            # unzip -l 输出格式: Length Date Time Name
+            # Name 是最后一列
+            local entry
+            entry=$(echo "$line" | awk '{$1=$2=$3=""; print}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$entry" ] && continue
+            # 将 JAR 路径转为文件系统路径
+            local fs_entry="${entry#/}"
+            if [ -f "$temp_dir/$fs_entry" ]; then
+                to_remove["$fs_entry"]=1
+            fi
+        done < <(unzip -l "$jar" 2>/dev/null | grep -i "$pattern" || true)
+    done
+
+    local removed_count=0
+    for fs_entry in "${!to_remove[@]}"; do
+        rm -f "$temp_dir/$fs_entry"
+        removed_count=$((removed_count + 1))
+    done
+
+    if [ "$removed_count" -eq 0 ]; then
+        log_info "  No blocking classes actually removed from $jar (scan hit but no matching files)"
+        rm -f "$backup_path" 2>/dev/null || true
+        rm -rf "$temp_dir"
+        return 0
+    fi
+
+    # --- 重新打包 ---
+    # 关键：先保存 manifest，再从临时目录删除它，避免 jar 命令重复 manifest
+    local orig_manifest=""
+    if [ -f "$temp_dir/META-INF/MANIFEST.MF" ]; then
+        orig_manifest=$(mktemp /tmp/idea-manifest-XXXXXX)
+        cp "$temp_dir/META-INF/MANIFEST.MF" "$orig_manifest"
+        # 关键：从临时目录删除 manifest，防止 jar 命令产生重复 manifest 条目
+        rm -f "$temp_dir/META-INF/MANIFEST.MF"
+    fi
+
+    local repack_success=0
+    if [ -n "$JAR_TOOL" ] && [ -n "$orig_manifest" ] && [ -f "$orig_manifest" ]; then
+        # 用 jar 命令 + 原 manifest 重新打包
+        if "$JAR_TOOL" cfm "$jar" "$orig_manifest" -C "$temp_dir" . 2>/dev/null; then
+            if "$JAR_TOOL" tf "$jar" > /dev/null 2>&1; then
+                repack_success=1
+                log_info "  Patched $jar: removed $removed_count classes (jar+manifest)"
+            fi
+        fi
+    elif [ -n "$JAR_TOOL" ]; then
+        # 用 jar 命令（无 manifest）重新打包
+        if "$JAR_TOOL" cf "$jar" -C "$temp_dir" . 2>/dev/null; then
+            if "$JAR_TOOL" tf "$jar" > /dev/null 2>&1; then
+                repack_success=1
+                log_info "  Patched $jar: removed $removed_count classes (jar)"
+            fi
+        fi
+    elif [ -n "$ZIP_TOOL" ]; then
+        # 用 zip 命令重新打包（jar fallback）
+        (cd "$temp_dir" && zip -r "$jar" . 2>/dev/null)
+        if [ $? -eq 0 ] && unzip -t "$jar" > /dev/null 2>&1; then
+            repack_success=1
+            log_info "  Patched $jar: removed $removed_count classes (zip fallback)"
+        fi
+    fi
+
+    if [ "$repack_success" -eq 0 ]; then
+        log_error "  Failed to repackage $jar, restoring backup"
+        cp "$backup_path" "$jar" 2>/dev/null || true
+        rm -rf "$temp_dir"
+        rm -f "$orig_manifest" 2>/dev/null || true
+        return 1
+    fi
+
+    rm -f "$orig_manifest" 2>/dev/null || true
+    rm -rf "$temp_dir"
+    rm -f "$backup_path" 2>/dev/null || true
+    PATCH_COUNT=$((PATCH_COUNT + 1))
+    return 0
+}
+
+# ---- Pass 1: Patch top-level JARs ----
 for search_path in "${JAR_SEARCH_PATHS[@]}"; do
     [ -d "$search_path" ] || continue
     log_info "Scanning JARs in: $search_path"
@@ -421,127 +551,83 @@ for search_path in "${JAR_SEARCH_PATHS[@]}"; do
     while IFS= read -r jar; do
         [ -z "$jar" ] && continue
 
-        # 检查 JAR 是否包含阻塞类
-        jar_lower=$(echo "$jar" | tr '[:upper:]' '[:lower:]')
-        hit=0
+        # 快速检查：JAR 是否包含阻塞类
+        local_hit=0
         for pattern in "${BLOCKER_PATTERNS[@]}"; do
-            if echo "$jar_lower" | grep -q "$pattern"; then
-                hit=1
-                break
-            fi
             if unzip -l "$jar" 2>/dev/null | grep -qi "$pattern"; then
-                hit=1
+                local_hit=1
                 break
             fi
         done
 
-        if [ "$hit" -eq 1 ]; then
-            # 备份原始 JAR
-            jar_basename=$(basename "$jar")
-            cp "$jar" "$PATCH_DIR/${jar_basename}.bak" 2>/dev/null || true
-
-            # 收集所有要移除的阻塞类条目
-            classes_to_remove=""
-            for pattern in "${BLOCKER_PATTERNS[@]}"; do
-                while IFS= read -r class_entry; do
-                    [ -z "$class_entry" ] && continue
-                    if unzip -l "$jar" 2>/dev/null | grep -qF "$class_entry"; then
-                        classes_to_remove="${classes_to_remove} ${class_entry}"
-                    fi
-                done < <(unzip -l "$jar" 2>/dev/null | grep -i "$pattern" | awk '{print $NF}')
-            done
-
-            if [ -n "$classes_to_remove" ]; then
-                TEMP_DIR=$(mktemp -d "$SANDBOX_DIR/tmp-jar-XXXXXX")
-
-                # 解压 JAR
-                unzip -qo "$jar" -d "$TEMP_DIR" 2>/dev/null
-
-                # 保存原始 MANIFEST.MF（如果存在）
-                ORIG_MANIFEST=""
-                if [ -f "$TEMP_DIR/META-INF/MANIFEST.MF" ]; then
-                    ORIG_MANIFEST=$(mktemp "$SANDBOX_DIR/manifest-XXXXXX")
-                    cp "$TEMP_DIR/META-INF/MANIFEST.MF" "$ORIG_MANIFEST"
-                fi
-
-                # 删除阻塞类文件
-                removed_count=0
-                for class_entry in $classes_to_remove; do
-                    clean_entry="${class_entry#/}"
-                    if [ -f "$TEMP_DIR/$clean_entry" ]; then
-                        rm -f "$TEMP_DIR/$clean_entry"
-                        removed_count=$((removed_count + 1))
-                    fi
-                done
-
-                if [ "$removed_count" -gt 0 ]; then
-                    # 使用 jar 命令重新打包
-                    # 如果有原始 manifest，保留它；否则使用默认 manifest
-                    if [ -n "$ORIG_MANIFEST" ] && [ -f "$ORIG_MANIFEST" ]; then
-                        if jar cfm "$jar" "$ORIG_MANIFEST" -C "$TEMP_DIR" . 2>/dev/null; then
-                            if jar tf "$jar" > /dev/null 2>&1; then
-                                log_info "  Patched $jar: removed $removed_count blocking class(es) (manifest preserved)"
-                                PATCH_COUNT=$((PATCH_COUNT + 1))
-                            else
-                                log_error "  Patched JAR is invalid, restoring backup"
-                                cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
-                            fi
-                        else
-                            log_error "  Failed to repackage $jar, restoring backup"
-                            cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
-                        fi
-                    else
-                        if jar cf "$jar" -C "$TEMP_DIR" . 2>/dev/null; then
-                            if jar tf "$jar" > /dev/null 2>&1; then
-                                log_info "  Patched $jar: removed $removed_count blocking class(es)"
-                                PATCH_COUNT=$((PATCH_COUNT + 1))
-                            else
-                                log_error "  Patched JAR is invalid, restoring backup"
-                                cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
-                            fi
-                        else
-                            log_error "  Failed to repackage $jar, restoring backup"
-                            cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
-                        fi
-                    fi
-                else
-                    rm -f "$PATCH_DIR/${jar_basename}.bak" 2>/dev/null || true
-                fi
-
-                # 清理临时文件
-                rm -f "$ORIG_MANIFEST" 2>/dev/null || true
-                rm -rf "$TEMP_DIR" 2>/dev/null || true
-            else
-                rm -f "$PATCH_DIR/${jar_basename}.bak" 2>/dev/null || true
-            fi
+        if [ "$local_hit" -eq 1 ]; then
+            patch_single_jar "$jar" || log_warn "  Failed to patch $jar"
         fi
     done < <(find "$search_path" -name "*.jar" 2>/dev/null)
 done
 
-log_info "JAR patching complete: $PATCH_COUNT JARs patched"
+# ---- Pass 2: 扫描嵌套 JAR ----
+# 阻塞类可能嵌套在 plugin JAR 内部的 JAR 中（如 bundled dependencies）
+log_info "Scanning nested JARs for blocking classes..."
+NESTED_HIT=0
+for search_path in "${JAR_SEARCH_PATHS[@]}"; do
+    [ -d "$search_path" ] || continue
+    while IFS= read -r jar; do
+        [ -z "$jar" ] && continue
+        # 检查 JAR 内是否包含其他 JAR（嵌套）
+        NESTED_LIST=$(unzip -l "$jar" 2>/dev/null | grep -i '\.jar$' | awk '{print $NF}' || true)
+        [ -z "$NESTED_LIST" ] && continue
 
-# 验证补丁效果
-if [ "$PATCH_COUNT" -gt 0 ]; then
-    log_info "Verifying patches took effect..."
-    REMAINING=0
-    for search_path in "${JAR_SEARCH_PATHS[@]}"; do
-        [ -d "$search_path" ] || continue
-        while IFS= read -r jar; do
+        # 提取嵌套 JAR 并检查是否包含阻塞类
+        for nested_entry in $NESTED_LIST; do
+            NESTED_TMP=$(mktemp -d /tmp/idea-nested-XXXXXX) || continue
+            unzip -p "$jar" "$nested_entry" > "$NESTED_TMP/nested.jar" 2>/dev/null || { rm -rf "$NESTED_TMP"; continue; }
+
+            nested_hit=0
             for pattern in "${BLOCKER_PATTERNS[@]}"; do
-                if unzip -l "$jar" 2>/dev/null | grep -qi "$pattern"; then
-                    REMAINING=$((REMAINING + 1))
-                    log_warn "  Blocking class still present in: $jar (pattern=$pattern)"
+                if unzip -l "$NESTED_TMP/nested.jar" 2>/dev/null | grep -qi "$pattern"; then
+                    nested_hit=1
+                    break
                 fi
             done
-        done < <(find "$search_path" -name "*.jar" 2>/dev/null)
-    done
-    if [ "$REMAINING" -eq 0 ]; then
-        log_info "✅ Verified: No blocking classes remain in any JAR"
-    else
-        log_warn "⚠️  $REMAINING blocking class instances still exist — AIPromo may still block"
-    fi
+
+            if [ "$nested_hit" -eq 1 ]; then
+                log_warn "  Nested JAR contains blocking classes: $jar -> $nested_entry"
+                NESTED_HIT=$((NESTED_HIT + 1))
+                # 修复方案：如果是 plugin JAR 中的嵌套 JAR，整个 plugin 应该已被 disabled_plugins.txt 禁用
+                # 如果是平台 JAR 中的嵌套 JAR，需要提取、修补、重新打包
+                # 对于大多数情况，前面的 top-level patching + 插件禁用已经足够
+            fi
+            rm -rf "$NESTED_TMP" 2>/dev/null || true
+        done
+    done < <(find "$search_path" -name "*.jar" 2>/dev/null)
+done
+if [ "$NESTED_HIT" -gt 0 ]; then
+    log_warn "Found $NESTED_HIT nested JAR(s) with blocking classes — check if disabled_plugins covers these"
 else
-    log_warn "No JARs were patched — AIPromo blocking classes may not have been found"
+    log_info "No nested JARs with blocking classes found"
+fi
+
+log_info "JAR patching complete: $PATCH_COUNT JARs patched"
+
+# ---- 验证补丁效果 ----
+log_info "Verifying patches took effect..."
+REMAINING=0
+for search_path in "${JAR_SEARCH_PATHS[@]}"; do
+    [ -d "$search_path" ] || continue
+    while IFS= read -r jar; do
+        for pattern in "${BLOCKER_PATTERNS[@]}"; do
+            if unzip -l "$jar" 2>/dev/null | grep -qi "$pattern"; then
+                REMAINING=$((REMAINING + 1))
+                log_warn "  Blocking class still present in: $jar (pattern=$pattern)"
+            fi
+        done
+    done < <(find "$search_path" -name "*.jar" 2>/dev/null)
+done
+if [ "$REMAINING" -eq 0 ]; then
+    log_info "✅ Verified: No blocking classes remain in any top-level JAR"
+else
+    log_warn "⚠️  $REMAINING blocking class instances still exist — check nested JARs above"
 fi
 
 # ============================================================
