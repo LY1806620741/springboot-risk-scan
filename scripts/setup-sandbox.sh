@@ -573,6 +573,7 @@ jar_contains_blockers() {
 
 # 辅助函数：从 JAR 中移除匹配的类文件
 patch_single_jar() {
+    set +u
     local jar="$1"
     local jar_size
     jar_size=$(wc -c < "$jar" 2>/dev/null | tr -d '[:space:]' || true)
@@ -645,23 +646,23 @@ patch_single_jar() {
     case "$jar" in
         "$IDEA_HOME/lib/"*|"$IDEA_HOME/modules/"*) is_core_jar=1 ;;
     esac
-    if [ "$is_core_jar" -eq 1 ]; then
-        for fs_entry in "${!to_remove[@]}"; do
-            if echo "$fs_entry" | grep -qi "licensingfacade\|licensefacade"; then
-                unset "to_remove[$fs_entry]"
-                filtered_count=$((filtered_count + 1))
-            fi
-        done
-        if [ "$filtered_count" -gt 0 ]; then
-            log_info "  Core JAR protection: kept $filtered_count LicensingFacade-related entries"
-        fi
-    fi
 
     local removed_count=0
     for fs_entry in "${!to_remove[@]}"; do
+        # 核心 JAR 保护：跳过 LicensingFacade 相关类
+        if [ "$is_core_jar" -eq 1 ]; then
+            if echo "$fs_entry" | grep -qi "licensingfacade\|licensefacade"; then
+                filtered_count=$((filtered_count + 1))
+                continue
+            fi
+        fi
         rm -f "$temp_dir/$fs_entry"
         removed_count=$((removed_count + 1))
     done
+
+    if [ "$filtered_count" -gt 0 ]; then
+        log_info "  Core JAR protection: kept $filtered_count LicensingFacade-related entries"
+    fi
 
     if [ "$removed_count" -eq 0 ]; then
         log_info "  No blocking classes actually removed from $jar"
@@ -712,6 +713,7 @@ patch_single_jar() {
     rm -rf "$temp_dir"
     rm -f "$backup_path" 2>/dev/null || true
     PATCH_COUNT=$((PATCH_COUNT + 1))
+    set -u
     return 0
 }
 
