@@ -110,7 +110,11 @@ log_step "Writing IDEA config files"
 cat > "$SANDBOX_DIR/config/options/live-plugin-settings.xml" << 'EOF'
 <application>
   <component name="LivePluginSettings">
-    <option name="runAllPluginsOnStartup" value="true" />
+    <!-- LivePlugin 0.11.0 使用 runAllPluginsOnIDEStartup（不是 runAllPluginsOnStartup）。
+         该选项控制在 IDE 启动时自动执行 config/live-plugins 下的所有 plugin.kts。
+         拼写错误会被静默忽略，导致 plugin.kts 从不执行，CI 必然超时。 -->
+    <option name="runAllPluginsOnIDEStartup" value="true" />
+    <option name="runProjectSpecificPlugins" value="true" />
     <option name="addLivePluginAndKotlinToClasspathOfAllPlugins" value="true" />
   </component>
 </application>
