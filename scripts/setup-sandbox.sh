@@ -513,9 +513,8 @@ LARGEST_JAR=""
 LARGEST_SIZE=0
 for j in $ALL_JARS; do
     JAR_COUNT=$((JAR_COUNT + 1))
-    SIZE=$(wc -c < "$j" 2>/dev/null)
+    SIZE=$(wc -c < "$j" 2>/dev/null | tr -d '[:space:]')
     SIZE=${SIZE:-0}
-    # 确保 SIZE 是有效数字，防止语法错误
     if ! [[ "$SIZE" =~ ^[0-9]+$ ]]; then
         SIZE=0
     fi
@@ -539,7 +538,7 @@ jar_contains_blockers() {
     local jar="$1"
     local timeout_sec="${2:-30}"
     local jar_size
-    jar_size=$(wc -c < "$jar" 2>/dev/null)
+    jar_size=$(wc -c < "$jar" 2>/dev/null | tr -d '[:space:]')
     jar_size=${jar_size:-0}
     if ! [[ "$jar_size" =~ ^[0-9]+$ ]]; then
         jar_size=0
@@ -574,7 +573,7 @@ jar_contains_blockers() {
 patch_single_jar() {
     local jar="$1"
     local jar_size
-    jar_size=$(wc -c < "$jar" 2>/dev/null)
+    jar_size=$(wc -c < "$jar" 2>/dev/null | tr -d '[:space:]')
     jar_size=${jar_size:-0}
     if ! [[ "$jar_size" =~ ^[0-9]+$ ]]; then
         jar_size=0
