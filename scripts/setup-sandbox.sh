@@ -188,7 +188,8 @@ cat > "$SANDBOX_DIR/config/idea.vmoptions" << EOF
 -XX:SoftRefLRUPolicyMSPerMB=0
 -Dsun.awt.disablegrab=true
 # 禁用包含 AIPromo/LicensingFacade 的插件（即使 disabled_plugins.txt 不生效也能阻止加载）
--Didea.plugins.disable=org.jetbrains.completion.full.line,org.jetbrains.completion.full.line.ja,org.jetbrains.completion.full.line.ko,org.jetbrains.completion.full.line.zh
+# 同时禁用 trialPromotion.common 模块，避免 LicensingFacade 类加载导致 ClassNotFoundException
+-Didea.plugins.disable=intellij.platform.trialPromotion.common,org.jetbrains.completion.full.line,org.jetbrains.completion.full.line.ja,org.jetbrains.completion.full.line.ko,org.jetbrains.completion.full.line.zh
 EOF
 log_dump_file "idea.vmoptions (sandbox)" "$SANDBOX_DIR/config/idea.vmoptions"
 
@@ -621,6 +622,26 @@ patch_single_jar() {
             done < <(find "$temp_dir" -name "*.class" 2>/dev/null | grep "^${temp_dir}/${prefix}" | sed "s|$temp_dir/||" || true)
         fi
     done
+
+    # 核心 JAR 保护：对 $IDEA_HOME/lib/ 和 $IDEA_HOME/modules/ 下的核心 JAR，
+    # 不移除 LicensingFacade 及其内部类，因为 IDEA 核心（如 trialPromotion.common）
+    # 依赖这些类，移除会导致 ClassNotFoundException 并使集成测试失败
+    local is_core_jar=0
+    case "$jar" in
+        "$IDEA_HOME/lib/"*|"$IDEA_HOME/modules/"*) is_core_jar=1 ;;
+    esac
+    if [ "$is_core_jar" -eq 1 ]; then
+        local filtered_count=0
+        for fs_entry in "${!to_remove[@]}"; do
+            if echo "$fs_entry" | grep -qi "licensingfacade\|licensefacade"; then
+                unset "to_remove[$fs_entry]"
+                filtered_count=$((filtered_count + 1))
+            fi
+        done
+        if [ "$filtered_count" -gt 0 ]; then
+            log_info "  Core JAR protection: kept $filtered_count LicensingFacade-related entries"
+        fi
+    fi
 
     local removed_count=0
     for fs_entry in "${!to_remove[@]}"; do
