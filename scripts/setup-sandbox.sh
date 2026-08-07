@@ -513,7 +513,12 @@ LARGEST_JAR=""
 LARGEST_SIZE=0
 for j in $ALL_JARS; do
     JAR_COUNT=$((JAR_COUNT + 1))
-    SIZE=$(wc -c < "$j" 2>/dev/null || echo 0)
+    SIZE=$(wc -c < "$j" 2>/dev/null)
+    SIZE=${SIZE:-0}
+    # 确保 SIZE 是有效数字，防止语法错误
+    if ! [[ "$SIZE" =~ ^[0-9]+$ ]]; then
+        SIZE=0
+    fi
     SIZE_MB=$((SIZE / 1048576))
     if [ "$SIZE" -gt "$LARGEST_SIZE" ] 2>/dev/null; then
         LARGEST_SIZE=$SIZE
@@ -534,7 +539,11 @@ jar_contains_blockers() {
     local jar="$1"
     local timeout_sec="${2:-30}"
     local jar_size
-    jar_size=$(wc -c < "$jar" 2>/dev/null || echo 0)
+    jar_size=$(wc -c < "$jar" 2>/dev/null)
+    jar_size=${jar_size:-0}
+    if ! [[ "$jar_size" =~ ^[0-9]+$ ]]; then
+        jar_size=0
+    fi
     local jar_size_mb=$((jar_size / 1048576))
 
     # 大 JAR (>50MB)：先用直接路径检查
@@ -565,7 +574,11 @@ jar_contains_blockers() {
 patch_single_jar() {
     local jar="$1"
     local jar_size
-    jar_size=$(wc -c < "$jar" 2>/dev/null || echo 0)
+    jar_size=$(wc -c < "$jar" 2>/dev/null)
+    jar_size=${jar_size:-0}
+    if ! [[ "$jar_size" =~ ^[0-9]+$ ]]; then
+        jar_size=0
+    fi
     local jar_size_mb=$((jar_size / 1048576))
     local jar_basename
     jar_basename=$(basename "$jar")
@@ -627,11 +640,11 @@ patch_single_jar() {
     # 不移除 LicensingFacade 及其内部类，因为 IDEA 核心（如 trialPromotion.common）
     # 依赖这些类，移除会导致 ClassNotFoundException 并使集成测试失败
     local is_core_jar=0
+    local filtered_count=0
     case "$jar" in
         "$IDEA_HOME/lib/"*|"$IDEA_HOME/modules/"*) is_core_jar=1 ;;
     esac
     if [ "$is_core_jar" -eq 1 ]; then
-        local filtered_count=0
         for fs_entry in "${!to_remove[@]}"; do
             if echo "$fs_entry" | grep -qi "licensingfacade\|licensefacade"; then
                 unset "to_remove[$fs_entry]"
