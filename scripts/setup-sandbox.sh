@@ -103,17 +103,6 @@ fi
 
 # LivePlugin 配置：启动时自动运行所有插件
 log_step "Writing IDEA config files"
-cat > "$SANDBOX_DIR/config/options/other.xml" << 'EOF'
-<application>
-  <component name="GeneralSettings">
-    <option name="showTipsOnStartup" value="false" />
-  </component>
-  <component name="PrivacyPolicy">
-    <option name="accepted" value="true" />
-  </component>
-</application>
-EOF
-log_dump_file "other.xml" "$SANDBOX_DIR/config/options/other.xml"
 
 # ============================================================
 # LivePlugin Settings: auto-run plugins on startup
@@ -432,12 +421,7 @@ cat > "$SANDBOX_DIR/config/options/jetbrains-account.xml" << 'XMLEOF'
 </application>
 XMLEOF
 
-# 同时更新 other.xml 中的许可证相关设置
-if [ -f "$SANDBOX_DIR/config/options/other.xml" ]; then
-    log_info "Updating existing other.xml with license suppression settings"
-else
-    log_info "Creating new other.xml with license suppression settings"
-fi
+# 写入 other.xml（包含 GeneralSettings + PrivacyPolicy + LicenseSettings）
 cat > "$SANDBOX_DIR/config/options/other.xml" << 'XMLEOF'
 <application>
   <component name="GeneralSettings">

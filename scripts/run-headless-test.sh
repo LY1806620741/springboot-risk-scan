@@ -387,10 +387,12 @@ while (( ELAPSED < TIMEOUT_SECONDS )); do
         # that concatenates "0" from grep with "0" from echo, yielding "0\n0",
         # which breaks `[ -ge ]` with "integer expression expected". Use `|| true`
         # and validate the value is numeric before comparing.
-        # IDEA 2026.2+ 更新：AIPromoWindowStatistics / AIPromoUtil / LicensingFacade
+        # IDEA 2026.2+ 更新：AIPromoWindowAdvisor / AIPromoUtil / LicensingFacade
         # 已移到 com.intellij.license 插件内，所以也匹配 LicenseFacadeFail。
+        # 注意：AIPromoWindowStatistics 类加载本身不代表阻塞，只有
+        # "awaiting LicensingFacade" / "Verdict calculation took too long" 才是可靠信号。
         if (( ELAPSED > 30 )); then
-            AIPROMO_AWAIT_COUNT=$(grep -c "awaiting LicensingFacade\|LicenseFacadeFail\|AIPromoWindowStatistics" "$LOG_FILE" 2>/dev/null || true)
+            AIPROMO_AWAIT_COUNT=$(grep -c "awaiting LicensingFacade\|LicenseFacadeFail\|Verdict calculation took too long" "$LOG_FILE" 2>/dev/null || true)
             AIPROMO_AWAIT_COUNT=$(trim_num "${AIPROMO_AWAIT_COUNT:-0}")
             case "$AIPROMO_AWAIT_COUNT" in
                 ''|*[!0-9]*) AIPROMO_AWAIT_COUNT=0 ;;
@@ -403,7 +405,7 @@ while (( ELAPSED < TIMEOUT_SECONDS )); do
                 log_info "    2. JVM 参数未传到 IDEA（检查 idea.sh 是否吞掉了 -D 参数）"
                 log_info "    3. 该 IDEA 版本的 AIPromo 不响应此属性，需要换属性名（已新增 license.promo.disabled 等）"
                 log_info "  相关日志行："
-                grep -i "AIPromo\|LicensingFacade\|LicenseFacade\|Verdict calculation\|promo.*window" "$LOG_FILE" 2>/dev/null | head -10 || true
+                grep -i "awaiting.*LicensingFacade\|LicenseFacadeFail\|Verdict calculation" "$LOG_FILE" 2>/dev/null | head -10 || true
                 FATAL_ERROR=true
                 break
             fi

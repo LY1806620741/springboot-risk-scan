@@ -452,7 +452,6 @@ START_TIME=$(date +%s)
     -Djb.consents.config.enabled=false \
     -Didea.license.check=false \
     -Djb.lifecycle.tracker.enabled=false \
-    -Didea.suppress.statistics.report=true \
     -Dcom.intellij.license.check.skip=true \
     -Dlicense.promo.disabled=true \
     -Djb.license.promo.disabled=true \
