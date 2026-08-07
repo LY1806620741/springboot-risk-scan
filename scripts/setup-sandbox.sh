@@ -469,6 +469,7 @@ BLOCKER_CLASS_PATHS=(
     "com/intellij/license/LicenseFacade.class"
     "com/intellij/ui/LicensingFacade.class"
     "com/intellij/llmInstaller/ui/promo2/AIPromoWindowAdvisorPreheat.class"
+    "com/intellij/llmInstaller/pluginSync/LlmInstallerBackendApiProvider.class"
 )
 
 # 用于移除内部类的前缀列表（移除与此前缀匹配的所有文件）
@@ -481,6 +482,11 @@ BLOCKER_CLASS_PREFIXES=(
     "com/intellij/license/LicenseFacade"
     "com/intellij/ui/LicensingFacade"
     "com/intellij/llmInstaller/ui/promo2/AIPromoWindowAdvisorPreheat"
+    # 包级别前缀：移除整个包下的所有类（包括嵌套类）
+    # 这些包中包含大量 blocker 类，仅列举部分类不够
+    "com/intellij/llmInstaller"
+    "com/intellij/license/ui/promo"
+    "com/intellij/license/LicensingFacade"
 )
 
 # 搜索所有可能的 JAR 位置（含 IDEA 根目录和 boot 目录）
@@ -735,6 +741,58 @@ if [ "$REMAINING" -eq 0 ]; then
 else
     log_error "CRITICAL: $REMAINING JAR(s) still contain blocking classes after patching"
     log_error "IDEA startup may still be blocked. Consider disabling the entire plugin or using a different approach."
+
+    # ---- 核弹级清理：对仍有 blocker 的非核心 JAR 直接禁用 ----
+    # 策略：对于 plugins/ 下的 JAR（非核心 lib/ 或 modules/），直接重命名为 .disabled
+    # IDEA 不会加载 .disabled 后缀的 JAR
+    log_step "Nuclear cleanup: disabling non-core JARs that still have blocking classes"
+    NUKE_COUNT=0
+    for search_path in "${JAR_SEARCH_PATHS[@]}"; do
+        [ -d "$search_path" ] || continue
+        # 只处理 plugins/ 下的 JAR（非核心路径）
+        case "$search_path" in
+            */plugins) ;;
+            *) continue ;;
+        esac
+        while IFS= read -r jar; do
+            [ -z "$jar" ] && continue
+            if jar_contains_blockers "$jar" 30; then
+                # 跳过核心 JAR 路径
+                case "$jar" in
+                    */lib/*|*/modules/*)
+                        log_warn "  Still has blockers but is a core JAR, cannot disable: $jar"
+                        continue
+                        ;;
+                esac
+                log_warn "  Disabling plugin JAR: $jar"
+                mv "$jar" "${jar}.disabled" 2>/dev/null || log_error "  Failed to disable $jar"
+                NUKE_COUNT=$((NUKE_COUNT + 1))
+            fi
+        done < <(find "$search_path" -maxdepth 3 -name "*.jar" ! -name "*.disabled" 2>/dev/null | sort -u || true)
+    done
+    if [ "$NUKE_COUNT" -gt 0 ]; then
+        log_info "Nuclear cleanup: disabled $NUKE_COUNT plugin JARs with blocking classes"
+    else
+        log_warn "Nuclear cleanup: no plugin JARs to disable (all remaining are core JARs)"
+    fi
+
+    # ---- 二次验证 ----
+    log_info "Re-verifying after nuclear cleanup..."
+    REMAINING_AFTER=0
+    for search_path in "${JAR_SEARCH_PATHS[@]}"; do
+        [ -d "$search_path" ] || continue
+        while IFS= read -r jar; do
+            if jar_contains_blockers "$jar" 30; then
+                REMAINING_AFTER=$((REMAINING_AFTER + 1))
+                log_warn "  Blocking classes still present in: $jar"
+            fi
+        done < <(find "$search_path" -maxdepth 3 -name "*.jar" ! -name "*.disabled" 2>/dev/null | sort -u || true)
+    done
+    if [ "$REMAINING_AFTER" -eq 0 ]; then
+        log_info "✅ Nuclear cleanup successful: No blocking classes remain"
+    else
+        log_error "❌ $REMAINING_AFTER core JAR(s) still have blocking classes"
+    fi
 fi
 
 # ============================================================
