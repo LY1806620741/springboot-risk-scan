@@ -187,6 +187,8 @@ cat > "$SANDBOX_DIR/config/idea.vmoptions" << EOF
 -XX:MaxHeapSize=2048m
 -XX:SoftRefLRUPolicyMSPerMB=0
 -Dsun.awt.disablegrab=true
+# 禁用包含 AIPromo/LicensingFacade 的插件（即使 disabled_plugins.txt 不生效也能阻止加载）
+-Didea.plugins.disable=org.jetbrains.completion.full.line,org.jetbrains.completion.full.line.ja,org.jetbrains.completion.full.line.ko,org.jetbrains.completion.full.line.zh
 EOF
 log_dump_file "idea.vmoptions (sandbox)" "$SANDBOX_DIR/config/idea.vmoptions"
 
@@ -366,7 +368,11 @@ for fallback_id in \
     com.jetbrains.grazie \
     com.intellij.grazie \
     com.intellij.codeWithMe \
-    com.intellij.remote-dev-server; do
+    com.intellij.remote-dev-server \
+    org.jetbrains.completion.full.line \
+    org.jetbrains.completion.full.line.ja \
+    org.jetbrains.completion.full.line.ko \
+    org.jetbrains.completion.full.line.zh; do
     if ! grep -q "^${fallback_id}$" "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null; then
         echo "$fallback_id" >> "$SANDBOX_DIR/config/disabled_plugins.txt"
         log_info "  added fallback: $fallback_id"
@@ -612,7 +618,7 @@ patch_single_jar() {
                 if [ -f "$temp_dir/$fs_entry" ]; then
                     to_remove["$fs_entry"]=1
                 fi
-            done < <(find "$temp_dir" -path "${temp_dir}/${prefix}*" -name "*.class" 2>/dev/null | sed "s|$temp_dir/||" || true)
+            done < <(find "$temp_dir" -name "*.class" 2>/dev/null | grep "^${temp_dir}/${prefix}" | sed "s|$temp_dir/||" || true)
         fi
     done
 
@@ -757,10 +763,19 @@ else
         while IFS= read -r jar; do
             [ -z "$jar" ] && continue
             if jar_contains_blockers "$jar" 30; then
-                # 跳过核心 JAR 路径
+                # 只跳过 $IDEA_HOME/lib/ 和 $IDEA_HOME/modules/ 下的核心 JAR
+                # 注意：不能用 */lib/* 因为 plugins/fullLine/lib/ 也会匹配
                 case "$jar" in
-                    */lib/*|*/modules/*)
+                    "$IDEA_HOME/lib/"*|"$IDEA_HOME/modules/"*)
                         log_warn "  Still has blockers but is a core JAR, cannot disable: $jar"
+                        # 显示具体是哪些 blocking 类仍存在
+                        log_info "  Blocking classes still in $jar:"
+                        for pattern in "${BLOCKER_PATTERNS[@]}"; do
+                            matches=$(run_with_timeout 10 $UNZIP_TOOL -l "$jar" 2>/dev/null | grep -i "$pattern" | awk '{print $NF}' | head -5 || true)
+                            if [ -n "$matches" ]; then
+                                log_info "    pattern '$pattern': $matches"
+                            fi
+                        done
                         continue
                         ;;
                 esac
