@@ -411,6 +411,22 @@ if command -v unzip >/dev/null 2>&1; then
     log_info "unzip command found: $(which unzip)"
 fi
 
+TIMEOUT_CMD=""
+if command -v timeout >/dev/null 2>&1; then
+    TIMEOUT_CMD="timeout"
+    log_info "timeout command found: $(which timeout)"
+fi
+
+# 超时包装：如果 timeout 可用则使用，否则直接执行
+run_with_timeout() {
+    local sec="$1"; shift
+    if [ -n "$TIMEOUT_CMD" ]; then
+        "$TIMEOUT_CMD" "$sec" "$@"
+    else
+        "$@"
+    fi
+}
+
 # ---- Pre-flight: 检查写权限和工具可用性 ----
 log_info "Pre-flight checks for JAR patching..."
 if [ ! -w "$IDEA_HOME" ]; then
@@ -419,7 +435,7 @@ if [ ! -w "$IDEA_HOME" ]; then
     exit 1
 fi
 
-if [ -z "$JAR_TOOL" ] and [ -z "$ZIP_TOOL" ]; then
+if [ -z "$JAR_TOOL" ] && [ -z "$ZIP_TOOL" ]; then
     log_error "Neither jar nor zip command is available — cannot patch JARs"
     log_error "Please ensure either JDK (jar) or zip is installed in the Docker image"
     exit 1
@@ -461,20 +477,20 @@ JAR_SEARCH_PATHS=(
 
 # ---- 诊断：列出所有 JAR 及其大小 ----
 log_info "=== JAR inventory ==="
-ALL_JARS=$(find "${JAR_SEARCH_PATHS[@]}" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u)
+ALL_JARS=$(find "${JAR_SEARCH_PATHS[@]}" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u || true)
 JAR_COUNT=0
 LARGEST_JAR=""
 LARGEST_SIZE=0
 for j in $ALL_JARS; do
     JAR_COUNT=$((JAR_COUNT + 1))
-    SIZE=$(stat -c%s "$j" 2>/dev/null || echo 0)
+    SIZE=$(wc -c < "$j" 2>/dev/null || echo 0)
     SIZE_MB=$((SIZE / 1048576))
-    if [ "$SIZE" -gt "$LARGEST_SIZE" ]; then
+    if [ "$SIZE" -gt "$LARGEST_SIZE" ] 2>/dev/null; then
         LARGEST_SIZE=$SIZE
         LARGEST_JAR=$j
     fi
-    if [ "$SIZE_MB" -gt 10 ]; then
-        log_info "  LARGE JAR ($SIZE_MB MB): $j"
+    if [ "$SIZE_MB" -gt 10 ] 2>/dev/null; then
+        log_info "  LARGE JAR (${SIZE_MB} MB): $j"
     fi
 done
 log_info "Total JARs found: $JAR_COUNT"
@@ -488,26 +504,26 @@ jar_contains_blockers() {
     local jar="$1"
     local timeout_sec="${2:-30}"
     local jar_size
-    jar_size=$(stat -c%s "$jar" 2>/dev/null || echo 0)
+    jar_size=$(wc -c < "$jar" 2>/dev/null || echo 0)
     local jar_size_mb=$((jar_size / 1048576))
 
     # 大 JAR (>50MB)：先用直接路径检查
-    if [ "$jar_size_mb" -gt 50 ] && [ -n "$UNZIP_TOOL" ]; then
+    if [ "$jar_size_mb" -gt 50 ] 2>/dev/null && [ -n "$UNZIP_TOOL" ]; then
         for class_path in "${BLOCKER_CLASS_PATHS[@]}"; do
-            if timeout "$timeout_sec" "$UNZIP_TOOL" -p "$jar" "$class_path" > /dev/null 2>&1; then
+            if run_with_timeout "$timeout_sec" "$UNZIP_TOOL" -p "$jar" "$class_path" > /dev/null 2>&1; then
                 return 0
             fi
         done
         # 如果直接路径没找到，回退到列表 grep（加超时）
         for pattern in "${BLOCKER_PATTERNS[@]}"; do
-            if timeout "$timeout_sec" sh -c "$UNZIP_TOOL -l '$jar' 2>/dev/null | grep -qi '$pattern'" 2>/dev/null; then
+            if run_with_timeout "$timeout_sec" sh -c "$UNZIP_TOOL -l '$jar' 2>/dev/null | grep -qi '$pattern'" 2>/dev/null; then
                 return 0
             fi
         done
     else
         # 普通 JAR：直接用 grep 列表
         for pattern in "${BLOCKER_PATTERNS[@]}"; do
-            if timeout "$timeout_sec" sh -c "$UNZIP_TOOL -l '$jar' 2>/dev/null | grep -qi '$pattern'" 2>/dev/null; then
+            if run_with_timeout "$timeout_sec" sh -c "$UNZIP_TOOL -l '$jar' 2>/dev/null | grep -qi '$pattern'" 2>/dev/null; then
                 return 0
             fi
         done
@@ -519,7 +535,7 @@ jar_contains_blockers() {
 patch_single_jar() {
     local jar="$1"
     local jar_size
-    jar_size=$(stat -c%s "$jar" 2>/dev/null || echo 0)
+    jar_size=$(wc -c < "$jar" 2>/dev/null || echo 0)
     local jar_size_mb=$((jar_size / 1048576))
     local jar_basename
     jar_basename=$(basename "$jar")
@@ -534,8 +550,8 @@ patch_single_jar() {
 
     # 解压 JAR（大 JAR 加超时）
     local extract_timeout=60
-    [ "$jar_size_mb" -gt 100 ] && extract_timeout=120
-    if ! timeout "$extract_timeout" $UNZIP_TOOL -qo "$jar" -d "$temp_dir" 2>/dev/null; then
+    [ "$jar_size_mb" -gt 100 ] 2>/dev/null && extract_timeout=120
+    if ! run_with_timeout "$extract_timeout" $UNZIP_TOOL -qo "$jar" -d "$temp_dir" 2>/dev/null; then
         log_error "  Failed to extract $jar (timeout or corrupt)"
         cp "$backup_path" "$jar" 2>/dev/null || true
         rm -rf "$temp_dir"
@@ -554,7 +570,7 @@ patch_single_jar() {
             if [ -f "$temp_dir/$fs_entry" ]; then
                 to_remove["$fs_entry"]=1
             fi
-        done < <(timeout 30 $UNZIP_TOOL -l "$jar" 2>/dev/null | grep -i "$pattern" || true)
+        done < <(run_with_timeout 30 $UNZIP_TOOL -l "$jar" 2>/dev/null | grep -i "$pattern" || true)
     done
 
     # 也用直接路径检查
@@ -639,7 +655,7 @@ for search_path in "${JAR_SEARCH_PATHS[@]}"; do
             HITS=$((HITS + 1))
             patch_single_jar "$jar" || log_warn "  Failed to patch $jar"
         fi
-    done < <(find "$search_path" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u)
+    done < <(find "$search_path" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u || true)
 done
 log_info "Pass 1 complete: scanned $SCANNED JARs, found $HITS with blocking classes"
 
@@ -650,12 +666,12 @@ for search_path in "${JAR_SEARCH_PATHS[@]}"; do
     [ -d "$search_path" ] || continue
     while IFS= read -r jar; do
         [ -z "$jar" ] && continue
-        NESTED_LIST=$(timeout 30 $UNZIP_TOOL -l "$jar" 2>/dev/null | grep -i '\.jar$' | awk '{print $NF}' || true)
+        NESTED_LIST=$(run_with_timeout 30 $UNZIP_TOOL -l "$jar" 2>/dev/null | grep -i '\.jar$' | awk '{print $NF}' || true)
         [ -z "$NESTED_LIST" ] && continue
 
         for nested_entry in $NESTED_LIST; do
             NESTED_TMP=$(mktemp -d /tmp/idea-nested-XXXXXX) || continue
-            timeout 30 $UNZIP_TOOL -p "$jar" "$nested_entry" > "$NESTED_TMP/nested.jar" 2>/dev/null || { rm -rf "$NESTED_TMP"; continue; }
+            run_with_timeout 30 $UNZIP_TOOL -p "$jar" "$nested_entry" > "$NESTED_TMP/nested.jar" 2>/dev/null || { rm -rf "$NESTED_TMP"; continue; }
 
             if jar_contains_blockers "$NESTED_TMP/nested.jar"; then
                 log_warn "  Nested JAR contains blocking classes: $jar -> $nested_entry"
@@ -663,7 +679,7 @@ for search_path in "${JAR_SEARCH_PATHS[@]}"; do
             fi
             rm -rf "$NESTED_TMP" 2>/dev/null || true
         done
-    done < <(find "$search_path" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u)
+    done < <(find "$search_path" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u || true)
 done
 if [ "$NESTED_HIT" -gt 0 ]; then
     log_warn "Found $NESTED_HIT nested JAR(s) with blocking classes"
@@ -683,7 +699,7 @@ for search_path in "${JAR_SEARCH_PATHS[@]}"; do
             REMAINING=$((REMAINING + 1))
             log_warn "  Blocking classes still present in: $jar"
         fi
-    done < <(find "$search_path" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u)
+    done < <(find "$search_path" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u || true)
 done
 if [ "$REMAINING" -eq 0 ]; then
     log_info "Verified: No blocking classes remain in any scanned JAR"
