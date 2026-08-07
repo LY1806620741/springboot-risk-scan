@@ -507,13 +507,14 @@ JAR_SEARCH_PATHS=(
 
 # ---- 诊断：列出所有 JAR 及其大小 ----
 log_info "=== JAR inventory ==="
+set +e
 ALL_JARS=$(find "${JAR_SEARCH_PATHS[@]}" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u || true)
 JAR_COUNT=0
 LARGEST_JAR=""
 LARGEST_SIZE=0
 for j in $ALL_JARS; do
     JAR_COUNT=$((JAR_COUNT + 1))
-    SIZE=$(wc -c < "$j" 2>/dev/null | tr -d '[:space:]')
+    SIZE=$(wc -c < "$j" 2>/dev/null | tr -d '[:space:]' || echo "0")
     SIZE=${SIZE:-0}
     if ! [[ "$SIZE" =~ ^[0-9]+$ ]]; then
         SIZE=0
@@ -531,6 +532,7 @@ log_info "Total JARs found: $JAR_COUNT"
 if [ -n "$LARGEST_JAR" ]; then
     log_info "Largest JAR: $LARGEST_JAR ($((LARGEST_SIZE / 1048576)) MB)"
 fi
+set -e
 
 # 辅助函数：检测 JAR 是否包含阻塞类
 # 优先使用 unzip -p 直接检查特定路径（快），回退到列表 grep（慢）
@@ -538,7 +540,7 @@ jar_contains_blockers() {
     local jar="$1"
     local timeout_sec="${2:-30}"
     local jar_size
-    jar_size=$(wc -c < "$jar" 2>/dev/null | tr -d '[:space:]')
+    jar_size=$(wc -c < "$jar" 2>/dev/null | tr -d '[:space:]' || true)
     jar_size=${jar_size:-0}
     if ! [[ "$jar_size" =~ ^[0-9]+$ ]]; then
         jar_size=0
@@ -573,7 +575,7 @@ jar_contains_blockers() {
 patch_single_jar() {
     local jar="$1"
     local jar_size
-    jar_size=$(wc -c < "$jar" 2>/dev/null | tr -d '[:space:]')
+    jar_size=$(wc -c < "$jar" 2>/dev/null | tr -d '[:space:]' || true)
     jar_size=${jar_size:-0}
     if ! [[ "$jar_size" =~ ^[0-9]+$ ]]; then
         jar_size=0
@@ -715,6 +717,7 @@ patch_single_jar() {
 
 # ---- Pass 1: Patch top-level JARs（包含所有搜索路径）----
 log_info "Pass 1: Scanning all JARs for blocking classes..."
+set +e
 SCANNED=0
 HITS=0
 for search_path in "${JAR_SEARCH_PATHS[@]}"; do
@@ -732,9 +735,11 @@ for search_path in "${JAR_SEARCH_PATHS[@]}"; do
     done < <(find "$search_path" -maxdepth 3 -name "*.jar" 2>/dev/null | sort -u || true)
 done
 log_info "Pass 1 complete: scanned $SCANNED JARs, found $HITS with blocking classes"
+set -e
 
 # ---- Pass 2: 扫描嵌套 JAR ----
 log_info "Pass 2: Scanning nested JARs for blocking classes..."
+set +e
 NESTED_HIT=0
 for search_path in "${JAR_SEARCH_PATHS[@]}"; do
     [ -d "$search_path" ] || continue
@@ -762,9 +767,11 @@ else
 fi
 
 log_info "JAR patching complete: $PATCH_COUNT JARs patched"
+set -e
 
 # ---- 验证补丁效果 ----
 log_info "Verifying patches took effect..."
+set +e
 REMAINING=0
 for search_path in "${JAR_SEARCH_PATHS[@]}"; do
     [ -d "$search_path" ] || continue
@@ -842,6 +849,7 @@ else
         log_error "❌ $REMAINING_AFTER core JAR(s) still have blocking classes"
     fi
 fi
+set -e
 
 # ============================================================
 # CRITICAL: Ensure Kotlin is NOT disabled from any source.
