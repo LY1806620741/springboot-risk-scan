@@ -168,38 +168,33 @@ RUN cat > /opt/idea-sandbox/config/options/trusted-paths.xml << 'EOF'
 </application>
 EOF
 
-# 预创建 idea.properties，抑制 AIPromo / LicensingFacade（IDEA 2026.2+）
-# 这些属性在 setup-sandbox.sh 中会被覆盖/补充，这里作为镜像级默认值
+# 预创建 idea.properties 和 idea.vmoptions，抑制 AIPromo / LicensingFacade（IDEA 2026.2+）
+# setup-sandbox.sh 中会覆盖/补充，这里作为镜像级默认值
 RUN cat > /opt/idea-sandbox/config/idea.properties << 'EOF'
 idea.headless.environment=true
 idea.suppress.statistics.report=true
-idea.license.check=false
-ai.promo.window.disabled=true
-jb.promo.disabled=true
-jb.consents.config.enabled=false
-jb.lifecycle.tracker.enabled=false
-com.intellij.license.check.skip=true
-license.promo.disabled=true
-jb.license.promo.disabled=true
-com.jetbrains.license.promo.disabled=true
-idea.platform.license.check.enabled=false
-com.intellij.platform.license.promo.disabled=true
-jb.license.fast.fail=true
-com.intellij.license.fast.fail=true
-jb.license.ui.promo.disabled=true
-com.intellij.license.ui.promo.disabled=true
-jb.promo.sdk.disabled=true
-ai.promo.disabled=true
-idea.promo.disabled=true
-promo.window.disabled=true
-ide.show.tips.on.startup=false
 idea.trust.disabled=true
-idea.license.validation.skip=true
-idea.license.update.skip=true
-idea.license.auto.check.skip=true
-com.intellij.license.check.disabled=true
-jetbrains.account.login.skip=true
+ide.show.tips.on.startup=false
+idea.license.check=false
 EOF
+
+RUN cat > /opt/idea-sandbox/config/idea.vmoptions << 'EOF'
+-Didea.headless.environment=true
+-Didea.suppress.statistics.report=true
+-Didea.trust.disabled=true
+-Dide.show.tips.on.startup=false
+-Didea.license.check=false
+-Djava.awt.headless=false
+-Dfile.encoding=UTF-8
+-XX:MaxHeapSize=2048m
+-XX:SoftRefLRUPolicyMSPerMB=0
+-Dsun.awt.disablegrab=true
+EOF
+
+# 将 vmoptions 放到 IDEA 实际读取的 JetBrains 配置目录
+# IDEA 在启动时从 ~/.config/JetBrains/<product>/idea.vmoptions 读取 JVM 参数
+RUN mkdir -p /root/.config/JetBrains/IntelliJIdea2026.2 \
+    && cp /opt/idea-sandbox/config/idea.vmoptions /root/.config/JetBrains/IntelliJIdea2026.2/idea.vmoptions
 
 ENV PATH="${IDEA_HOME}/bin:${JAVA_HOME}/bin:${PATH}"
 

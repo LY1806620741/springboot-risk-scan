@@ -399,41 +399,16 @@ echo "    -Didea.trust.disabled=true \\"
 echo "    -Didea.headless.environment=true \\"
 echo "    -Didea.suppress.statistics.report=true \\"
 echo "    -Dliveplugin.runAllPluginsOnStartup=true \\"
-echo "    -Dai.promo.window.disabled=true \\"
-echo "    -Djb.promo.disabled=true \\"
-echo "    -Djb.consents.config.enabled=false \\"
-echo "    -Didea.license.check=false \\"
-echo "    -Djb.lifecycle.tracker.enabled=false \\"
-echo "    -Dcom.intellij.license.check.skip=true \\"
-echo "    -Dlicense.promo.disabled=true \\"
-echo "    -Djb.license.promo.disabled=true \\"
-echo "    -Dcom.jetbrains.license.promo.disabled=true \\"
-echo "    -Didea.platform.license.check.enabled=false \\"
-echo "    -Dcom.intellij.platform.license.promo.disabled=true \\"
-echo "    -Djb.license.fast.fail=true \\"
-echo "    -Dcom.intellij.license.fast.fail=true \\"
-echo "    -Djb.license.ui.promo.disabled=true \\"
-echo "    -Dcom.intellij.license.ui.promo.disabled=true \\"
-echo "    -Djb.promo.sdk.disabled=true \\"
-echo "    -Dai.promo.disabled=true \\"
-echo "    -Didea.promo.disabled=true \\"
-echo "    -Dpromo.window.disabled=true \\"
-echo "    -Didea.license.validation.skip=true \\"
-echo "    -Didea.license.update.skip=true \\"
-echo "    -Didea.license.auto.check.skip=true \\"
-echo "    -Dcom.intellij.license.check.disabled=true \\"
-echo "    -Djetbrains.account.login.skip=true"
+echo "    -Dide.show.tips.on.startup=false \\"
+echo "    -Didea.license.check=false"
 
 START_TIME=$(date +%s)
 
-# Start IDEA with the sample project
-# NOTE: 必须带上和 run-headless-test.sh 相同的 AI/promo/license 抑制参数，
-# 否则 AIPromoWindowAdvisor 会阻塞在 LicensingFacade.getInstance() 上，
-# 导致 IDEA 启动卡住、LivePlugin 无法加载、plugin.kts 永远不执行。
-# IDEA 2026.2+ 把 AIPromo 和 LicensingFacade 移到了 com.intellij.license
-# 插件/平台包内（路径 license.ui.promo），需要额外的 license.promo 属性。
-# 额外的 aggressive 属性（fast.fail / sdk.disabled 等）用于在属性名变化时
-# 增加命中概率；未识别的 -D 参数会被 JVM 静默忽略，因此无害。
+# JVM 参数说明：
+#   - 只使用 JetBrains 文档确认有效的属性
+#   - AIPromo/LicensingFacade 阻塞由 setup-sandbox.sh 的 JAR 补丁机制处理
+#     （直接从 JAR 中移除 AIPromoWindowAdvisor / LicensingFacade 等类）
+#   - 之前猜测的属性名全部无效，已移除
 "$IDEA_BIN" \
     "$SAMPLE_PROJECT" \
     -Didea.config.path="$SANDBOX_DIR/config" \
@@ -446,31 +421,8 @@ START_TIME=$(date +%s)
     -Didea.suppress.statistics.report=true \
     -Dliveplugin.runAllPluginsOnStartup=true \
     -Didea.ProcessCanceledException=disabled \
-    -Dai.promo.window.disabled=true \
-    -Djb.promo.disabled=true \
     -Dide.show.tips.on.startup=false \
-    -Djb.consents.config.enabled=false \
     -Didea.license.check=false \
-    -Djb.lifecycle.tracker.enabled=false \
-    -Dcom.intellij.license.check.skip=true \
-    -Dlicense.promo.disabled=true \
-    -Djb.license.promo.disabled=true \
-    -Dcom.jetbrains.license.promo.disabled=true \
-    -Didea.platform.license.check.enabled=false \
-    -Dcom.intellij.platform.license.promo.disabled=true \
-    -Djb.license.fast.fail=true \
-    -Dcom.intellij.license.fast.fail=true \
-    -Djb.license.ui.promo.disabled=true \
-    -Dcom.intellij.license.ui.promo.disabled=true \
-    -Djb.promo.sdk.disabled=true \
-    -Dai.promo.disabled=true \
-    -Didea.promo.disabled=true \
-    -Dpromo.window.disabled=true \
-    -Didea.license.validation.skip=true \
-    -Didea.license.update.skip=true \
-    -Didea.license.auto.check.skip=true \
-    -Dcom.intellij.license.check.disabled=true \
-    -Djetbrains.account.login.skip=true \
     > /tmp/idea-integration-stdout.log 2>&1 &
 
 IDEA_PID=$!

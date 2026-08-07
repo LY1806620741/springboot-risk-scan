@@ -160,39 +160,55 @@ idea.system.path=$SANDBOX_DIR/system
 idea.plugins.path=$SANDBOX_DIR/plugins
 idea.log.path=$SANDBOX_DIR/log
 
-# Suppress AIPromo / LicensingFacade in headless CI (IDEA 2026.2+)
-# These match the -D JVM arguments passed in run-headless-test.sh / run-integration-test.sh
+# Verified properties known to work with IDEA headless mode:
 idea.headless.environment=true
 idea.suppress.statistics.report=true
-idea.license.check=false
 idea.trust.disabled=true
-ai.promo.window.disabled=true
-jb.promo.disabled=true
-jb.consents.config.enabled=false
-jb.lifecycle.tracker.enabled=false
-com.intellij.license.check.skip=true
-license.promo.disabled=true
-jb.license.promo.disabled=true
-com.jetbrains.license.promo.disabled=true
-idea.platform.license.check.enabled=false
-com.intellij.platform.license.promo.disabled=true
-jb.license.fast.fail=true
-com.intellij.license.fast.fail=true
-jb.license.ui.promo.disabled=true
-com.intellij.license.ui.promo.disabled=true
-jb.promo.sdk.disabled=true
-ai.promo.disabled=true
-idea.promo.disabled=true
-promo.window.disabled=true
 ide.show.tips.on.startup=false
-idea.license.validation.skip=true
-idea.license.update.skip=true
-idea.license.auto.check.skip=true
-com.intellij.license.check.disabled=true
-jetbrains.account.login.skip=true
+# License check suppression (may or may not be recognized, harmless if ignored):
+idea.license.check=false
 EOF
 log_info "idea.properties written:"
 cat "$SANDBOX_DIR/config/idea.properties"
+
+# ============================================================
+# Create idea.vmoptions for JVM-level headless configuration
+# IDEA reads vmoptions at JVM startup, before idea.properties
+# ============================================================
+log_step "Creating idea.vmoptions"
+cat > "$SANDBOX_DIR/config/idea.vmoptions" << EOF
+-Didea.headless.environment=true
+-Didea.suppress.statistics.report=true
+-Didea.trust.disabled=true
+-Dide.show.tips.on.startup=false
+-Didea.license.check=false
+-Djava.awt.headless=false
+-Dfile.encoding=UTF-8
+-XX:MaxHeapSize=2048m
+-XX:SoftRefLRUPolicyMSPerMB=0
+-Dsun.awt.disablegrab=true
+EOF
+log_dump_file "idea.vmoptions (sandbox)" "$SANDBOX_DIR/config/idea.vmoptions"
+
+# 关键：idea.vmoptions 必须放在 JetBrains 配置目录下才能被 IDEA 自动读取
+# 因为 -D 命令行参数在某些版本中可能被 idea.sh 过滤
+# 这里将 vmoptions 也复制到 IDEA 已知的配置路径
+JETBRAINS_CONFIG_DIR="$HOME/.config/JetBrains"
+IDEA_CONFIG_VMOPTIONS=""
+# 查找可能的 IDEA 配置目录（2026.2 版本号可能不同）
+for candidate in "$JETBRAINS_CONFIG_DIR"/IntelliJIdea* "$JETBRAINS_CONFIG_DIR"/idea*; do
+    if [ -d "$candidate" ]; then
+        IDEA_CONFIG_VMOPTIONS="$candidate/idea.vmoptions"
+        break
+    fi
+done
+# 如果没有找到，创建通用位置
+if [ -z "$IDEA_CONFIG_VMOPTIONS" ]; then
+    mkdir -p "$JETBRAINS_CONFIG_DIR/IntelliJIdea2026.2"
+    IDEA_CONFIG_VMOPTIONS="$JETBRAINS_CONFIG_DIR/IntelliJIdea2026.2/idea.vmoptions"
+fi
+cp "$SANDBOX_DIR/config/idea.vmoptions" "$IDEA_CONFIG_VMOPTIONS" 2>/dev/null || true
+log_info "idea.vmoptions also placed at: $IDEA_CONFIG_VMOPTIONS"
 
 # ============================================================
 # Disable non-essential plugins to speed up startup
@@ -360,18 +376,195 @@ done
 log_dump_file "disabled_plugins.txt" "$SANDBOX_DIR/config/disabled_plugins.txt"
 
 # ============================================================
+# CRITICAL: Patch JARs to remove AIPromo / LicensingFacade blocking classes
+#
+# 为什么之前的属性名全部无效：
+#   ai.promo.window.disabled、jb.license.fast.fail 等属性名是猜测的，
+#   JetBrains 内部并不识别这些名称，因此完全不会生效。
+#
+# 为什么插件禁用也不够：
+#   IDEA 2026.2+ 把 LicensingFacade / AIPromoWindowAdvisor 等类
+#   分散在平台 JAR（lib/、modules/）中，不是独立插件，
+#   disabled_plugins.txt 无法禁用它们。
+#
+# 解决方案：
+#   直接从 JAR 中删除阻塞类文件，让 JVM 无法加载这些类，
+#   从根本上消除 AIPromo 阻塞源头。
+# ============================================================
+log_step "Patching JARs to remove blocking AIPromo/LicensingFacade classes"
+
+PATCH_COUNT=0
+PATCH_DIR="$SANDBOX_DIR/patched-jars"
+mkdir -p "$PATCH_DIR"
+
+# 阻塞类关键字（小写匹配 JAR 内部的 .class 路径）
+BLOCKER_PATTERNS=(
+    "aipromowindowadvisor"
+    "aipromowindowstatistics"
+    "aipromoutil"
+    "aipromolicensestatelistener"
+    "licensingfacade"
+    "licensefacade"
+)
+
+# 搜索所有可能的 JAR 位置
+JAR_SEARCH_PATHS=(
+    "$IDEA_HOME/plugins"
+    "$IDEA_HOME/lib"
+    "$IDEA_HOME/modules"
+)
+
+for search_path in "${JAR_SEARCH_PATHS[@]}"; do
+    [ -d "$search_path" ] || continue
+    log_info "Scanning JARs in: $search_path"
+
+    while IFS= read -r jar; do
+        [ -z "$jar" ] && continue
+
+        # 检查 JAR 是否包含阻塞类
+        jar_lower=$(echo "$jar" | tr '[:upper:]' '[:lower:]')
+        hit=0
+        for pattern in "${BLOCKER_PATTERNS[@]}"; do
+            if echo "$jar_lower" | grep -q "$pattern"; then
+                hit=1
+                break
+            fi
+            if unzip -l "$jar" 2>/dev/null | grep -qi "$pattern"; then
+                hit=1
+                break
+            fi
+        done
+
+        if [ "$hit" -eq 1 ]; then
+            # 备份原始 JAR
+            jar_basename=$(basename "$jar")
+            cp "$jar" "$PATCH_DIR/${jar_basename}.bak" 2>/dev/null || true
+
+            # 收集所有要移除的阻塞类条目
+            classes_to_remove=""
+            for pattern in "${BLOCKER_PATTERNS[@]}"; do
+                while IFS= read -r class_entry; do
+                    [ -z "$class_entry" ] && continue
+                    if unzip -l "$jar" 2>/dev/null | grep -qF "$class_entry"; then
+                        classes_to_remove="${classes_to_remove} ${class_entry}"
+                    fi
+                done < <(unzip -l "$jar" 2>/dev/null | grep -i "$pattern" | awk '{print $NF}')
+            done
+
+            if [ -n "$classes_to_remove" ]; then
+                TEMP_DIR=$(mktemp -d "$SANDBOX_DIR/tmp-jar-XXXXXX")
+
+                # 解压 JAR
+                unzip -qo "$jar" -d "$TEMP_DIR" 2>/dev/null
+
+                # 保存原始 MANIFEST.MF（如果存在）
+                ORIG_MANIFEST=""
+                if [ -f "$TEMP_DIR/META-INF/MANIFEST.MF" ]; then
+                    ORIG_MANIFEST=$(mktemp "$SANDBOX_DIR/manifest-XXXXXX")
+                    cp "$TEMP_DIR/META-INF/MANIFEST.MF" "$ORIG_MANIFEST"
+                fi
+
+                # 删除阻塞类文件
+                removed_count=0
+                for class_entry in $classes_to_remove; do
+                    clean_entry="${class_entry#/}"
+                    if [ -f "$TEMP_DIR/$clean_entry" ]; then
+                        rm -f "$TEMP_DIR/$clean_entry"
+                        removed_count=$((removed_count + 1))
+                    fi
+                done
+
+                if [ "$removed_count" -gt 0 ]; then
+                    # 使用 jar 命令重新打包
+                    # 如果有原始 manifest，保留它；否则使用默认 manifest
+                    if [ -n "$ORIG_MANIFEST" ] && [ -f "$ORIG_MANIFEST" ]; then
+                        if jar cfm "$jar" "$ORIG_MANIFEST" -C "$TEMP_DIR" . 2>/dev/null; then
+                            if jar tf "$jar" > /dev/null 2>&1; then
+                                log_info "  Patched $jar: removed $removed_count blocking class(es) (manifest preserved)"
+                                PATCH_COUNT=$((PATCH_COUNT + 1))
+                            else
+                                log_error "  Patched JAR is invalid, restoring backup"
+                                cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
+                            fi
+                        else
+                            log_error "  Failed to repackage $jar, restoring backup"
+                            cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
+                        fi
+                    else
+                        if jar cf "$jar" -C "$TEMP_DIR" . 2>/dev/null; then
+                            if jar tf "$jar" > /dev/null 2>&1; then
+                                log_info "  Patched $jar: removed $removed_count blocking class(es)"
+                                PATCH_COUNT=$((PATCH_COUNT + 1))
+                            else
+                                log_error "  Patched JAR is invalid, restoring backup"
+                                cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
+                            fi
+                        else
+                            log_error "  Failed to repackage $jar, restoring backup"
+                            cp "$PATCH_DIR/${jar_basename}.bak" "$jar" 2>/dev/null || true
+                        fi
+                    fi
+                else
+                    rm -f "$PATCH_DIR/${jar_basename}.bak" 2>/dev/null || true
+                fi
+
+                # 清理临时文件
+                rm -f "$ORIG_MANIFEST" 2>/dev/null || true
+                rm -rf "$TEMP_DIR" 2>/dev/null || true
+            else
+                rm -f "$PATCH_DIR/${jar_basename}.bak" 2>/dev/null || true
+            fi
+        fi
+    done < <(find "$search_path" -name "*.jar" 2>/dev/null)
+done
+
+log_info "JAR patching complete: $PATCH_COUNT JARs patched"
+
+# 验证补丁效果
+if [ "$PATCH_COUNT" -gt 0 ]; then
+    log_info "Verifying patches took effect..."
+    REMAINING=0
+    for search_path in "${JAR_SEARCH_PATHS[@]}"; do
+        [ -d "$search_path" ] || continue
+        while IFS= read -r jar; do
+            for pattern in "${BLOCKER_PATTERNS[@]}"; do
+                if unzip -l "$jar" 2>/dev/null | grep -qi "$pattern"; then
+                    REMAINING=$((REMAINING + 1))
+                    log_warn "  Blocking class still present in: $jar (pattern=$pattern)"
+                fi
+            done
+        done < <(find "$search_path" -name "*.jar" 2>/dev/null)
+    done
+    if [ "$REMAINING" -eq 0 ]; then
+        log_info "✅ Verified: No blocking classes remain in any JAR"
+    else
+        log_warn "⚠️  $REMAINING blocking class instances still exist — AIPromo may still block"
+    fi
+else
+    log_warn "No JARs were patched — AIPromo blocking classes may not have been found"
+fi
+
+# ============================================================
 # CRITICAL: Ensure Kotlin is NOT disabled from any source.
 # IDEA may auto-disable plugins from previous runs or from the
 # default config directory (~/.config/JetBrains). We explicitly
-# clean all possible sources of disabled plugins.
+# clean all possible sources of disabled plugins BEFORE writing
+# our own config files (idea.vmoptions, disabled_plugins.txt).
 # ============================================================
 log_step "Ensuring Kotlin plugin is NOT disabled"
 # Remove any Kotlin-related entries from disabled_plugins.txt
 sed -i '/org\.jetbrains\.kotlin/d' "$SANDBOX_DIR/config/disabled_plugins.txt" 2>/dev/null || true
 # Remove any auto-disabled plugins in the system directory
 rm -f "$SANDBOX_DIR/system/disabled_plugins.txt" 2>/dev/null || true
-# Clean any default IDEA config that might have auto-disabled plugins
-rm -rf /root/.config/JetBrains 2>/dev/null || true
+# 清理默认 IDEA 配置目录中可能存在的自动禁用插件设置
+# 只清除可能包含 disabled_plugins 的文件，保留 vmoptions
+# （vmoptions 由 Dockerfile 和本脚本在后面创建，用于 JVM 级配置）
+if [ -d /root/.config/JetBrains ]; then
+    find /root/.config/JetBrains -name "disabled_plugins.txt" -delete 2>/dev/null || true
+    # 清理可能由旧版本 IDEA 自动创建的 disabled_plugins 配置
+    find /root/.config/JetBrains -path "*/options/disabled_plugins*" -delete 2>/dev/null || true
+    log_info "Cleaned disabled_plugins from JetBrains config dir, preserving vmoptions"
+fi
 rm -rf /root/.java/.userPrefs 2>/dev/null || true
 # Verify
 log_info "Final disabled_plugins.txt content:"
